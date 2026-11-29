@@ -1,0 +1,122 @@
+package myrv.fpga
+
+import chisel3._
+import chisel3.util._
+import chisel3.util.experimental.loadMemoryFromFileInline
+import myrv.bus.{DMemBus, IMemBus}
+
+/**
+  * FPGA-friendly Dual-Port On-Chip Block RAM (SyncReadMem).
+  *
+  * - Infers dual-port BRAM in Vivado / Quartus / Yosys (separate IMem read & DMem R/W).
+  * - Optional $readmemh initialization for standalone FPGA firmware boot.
+  * - Supports full 32-bit writes in 1 cycle and sub-word masked writes via 2-cycle RMW.
+  * - Monitors writes to `tohostAddr` to latch hardware PASS / FAIL status LEDs.
+  */
+class OnChipBram(
+  val numWords: Int = 4096, // 16 KB default
+  val initHexFile: String = "",
+  val tohostAddr: BigInt = BigInt("80001000", 16)
+) extends Module {
+  require(isPow2(numWords), "numWords must be a power of 2")
+  val addrBits = log2Ceil(numWords)
+
+  val io = IO(new Bundle {
+    val imem     = Flipped(new IMemBus)
+    val dmem     = Flipped(new DMemBus)
+    val passLed  = Output(Bool())
+    val failLed  = Output(Bool())
+  })
+
+  val mem = SyncReadMem(numWords, UInt(32.W))
+  if (initHexFile.nonEmpty) {
+    loadMemoryFromFileInline(mem, initHexFile)
+  }
+
+  // ----------------
+  // Port A: Instruction Read (1-cycle synchronous BRAM)
+  // ----------------
+  val iAddrWord  = io.imem.reqAddr(addrBits + 1, 2)
+  val iRespValid = RegNext(io.imem.reqValid, false.B)
+  val iRespData  = mem.read(iAddrWord, io.imem.reqValid)
+
+  io.imem.reqReady       := true.B
+  io.imem.respValid      := iRespValid
+  io.imem.respData       := iRespData
+  io.imem.respData1      := 0.U
+  io.imem.respSlot1Valid := false.B
+
+  // ----------------
+  // Port B: Data Read/Write (1-cycle full write/read, 2-cycle RMW for sub-word writes)
+  // ----------------
+  object DState extends ChiselEnum {
+    val sIdle, sRmw = Value
+  }
+
+  val dState     = RegInit(DState.sIdle)
+  val rmwAddr    = RegInit(0.U(addrBits.W))
+  val rmwWdata   = RegInit(0.U(32.W))
+  val rmwWmask   = RegInit(0.U(4.W))
+  val rmwFullAdr = RegInit(0.U(32.W))
+
+  val dRespValidReg = RegInit(false.B)
+  val dReadData     = Wire(UInt(32.W))
+
+  val dWordAddr  = io.dmem.reqAddr(addrBits + 1, 2)
+  val isFullWr   = io.dmem.reqWrite && (io.dmem.reqWmask === "b1111".U)
+  val isSubWr    = io.dmem.reqWrite && (io.dmem.reqWmask =/= "b1111".U)
+  val doReadPort = (dState === DState.sIdle) && io.dmem.reqValid && (!io.dmem.reqWrite || isSubWr)
+
+  dReadData := mem.read(dWordAddr, doReadPort)
+
+  io.dmem.reqReady  := (dState === DState.sIdle)
+  io.dmem.respValid := dRespValidReg
+  io.dmem.respRdata := dReadData
+
+  val passReg = RegInit(false.B)
+  val failReg = RegInit(false.B)
+  io.passLed := passReg
+  io.failLed := failReg
+
+  val tohostWord = (tohostAddr & BigInt("FFFFFFFC", 16)).U(32.W)
+
+  def mergeBytes(oldW: UInt, newW: UInt, mask: UInt): UInt = {
+    val bs = (0 until 4).map(b => Mux(mask(b), newW((b + 1) * 8 - 1, b * 8), oldW((b + 1) * 8 - 1, b * 8)))
+    Cat(bs.reverse)
+  }
+
+  dRespValidReg := false.B
+
+  switch(dState) {
+    is(DState.sIdle) {
+      when(io.dmem.reqValid) {
+        when(!io.dmem.reqWrite) {
+          dRespValidReg := true.B
+        }.elsewhen(isFullWr) {
+          mem.write(dWordAddr, io.dmem.reqWdata)
+          dRespValidReg := true.B
+          when(Cat(io.dmem.reqAddr(31, 2), 0.U(2.W)) === tohostWord && io.dmem.reqWdata =/= 0.U) {
+            when(io.dmem.reqWdata === 1.U) { passReg := true.B }.otherwise { failReg := true.B }
+          }
+        }.otherwise {
+          // Sub-word write: read existing word this cycle, merge & write next cycle
+          rmwAddr    := dWordAddr
+          rmwWdata   := io.dmem.reqWdata
+          rmwWmask   := io.dmem.reqWmask
+          rmwFullAdr := Cat(io.dmem.reqAddr(31, 2), 0.U(2.W))
+          dState     := DState.sRmw
+        }
+      }
+    }
+
+    is(DState.sRmw) {
+      val merged = mergeBytes(dReadData, rmwWdata, rmwWmask)
+      mem.write(rmwAddr, merged)
+      dRespValidReg := true.B
+      when(rmwFullAdr === tohostWord && merged =/= 0.U) {
+        when(merged === 1.U) { passReg := true.B }.otherwise { failReg := true.B }
+      }
+      dState := DState.sIdle
+    }
+  }
+}

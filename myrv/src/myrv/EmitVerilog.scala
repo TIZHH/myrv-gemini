@@ -2,15 +2,20 @@ package myrv
 
 import circt.stage.ChiselStage
 import myrv.config.{BranchPredictorMode, CacheConfig, CoreConfig}
+import myrv.fpga.MyRvFpgaTop
 import myrv.soc.MyRvSocTop
 
 object EmitVerilog extends App {
   var targetDir      = "generated/sim"
   var enableSimDebug = true
+  var emitFpga       = false
   var issueWidth     = 1
   var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
   var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+  var initHexFile    = ""
+  var tohostAddr     = BigInt("80001000", 16)
+  var uartDiv        = 434 // 50 MHz / 115200 baud
 
   var i = 0
   while (i < args.length) {
@@ -24,6 +29,20 @@ object EmitVerilog extends App {
       case "--sim" =>
         enableSimDebug = true
         i += 1
+      case "--fpga" =>
+        emitFpga = true
+        enableSimDebug = false
+        i += 1
+      case "--init-hex" if i + 1 < args.length =>
+        initHexFile = args(i + 1)
+        i += 2
+      case "--tohost" if i + 1 < args.length =>
+        val raw = args(i + 1).stripPrefix("0x").stripPrefix("0X")
+        tohostAddr = BigInt(raw, 16)
+        i += 2
+      case "--uart-div" if i + 1 < args.length =>
+        uartDiv = args(i + 1).toInt
+        i += 2
       case "--width" if i + 1 < args.length =>
         issueWidth = args(i + 1).toInt
         i += 2
@@ -65,15 +84,31 @@ object EmitVerilog extends App {
     cache = cacheCfg
   )
 
-  println(s"[EmitVerilog] targetDir=$targetDir, cfg=$cfg")
-
-  ChiselStage.emitSystemVerilogFile(
-    new MyRvSocTop(cfg),
-    args = Array("--target-dir", targetDir),
-    firtoolOpts = Array(
-      "-disable-all-randomization",
-      "-strip-debug-info",
-      "--lowering-options=disallowLocalVariables,disallowPackedArrays"
-    )
+  val firtoolOpts = Array(
+    "-disable-all-randomization",
+    "-strip-debug-info",
+    "--lowering-options=disallowLocalVariables,disallowPackedArrays"
   )
+
+  if (emitFpga) {
+    println(s"[EmitVerilog] FPGA mode targetDir=$targetDir, uartDiv=$uartDiv, tohost=0x${tohostAddr.toString(16)}, initHex='$initHexFile', cfg=$cfg")
+    ChiselStage.emitSystemVerilogFile(
+      new MyRvFpgaTop(
+        cfg = cfg,
+        bramWords = 4096,
+        initHexFile = initHexFile,
+        tohostAddr = tohostAddr,
+        uartCyclesPerBit = uartDiv
+      ),
+      args = Array("--target-dir", targetDir),
+      firtoolOpts = firtoolOpts
+    )
+  } else {
+    println(s"[EmitVerilog] SoC mode targetDir=$targetDir, cfg=$cfg")
+    ChiselStage.emitSystemVerilogFile(
+      new MyRvSocTop(cfg),
+      args = Array("--target-dir", targetDir),
+      firtoolOpts = firtoolOpts
+    )
+  }
 }

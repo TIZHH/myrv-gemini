@@ -1,0 +1,12 @@
+# Yosys synthesizability & cell-count check for standalone FPGA SoC Top
+read_verilog -sv generated/fpga_synth/MyRvFpgaTop.sv
+hierarchy -check -top MyRvFpgaTop
+proc
+opt
+fsm
+opt
+memory -nomap
+opt
+techmap
+opt
+stat

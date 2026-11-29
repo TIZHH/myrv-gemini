@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i exp-bp exp-cache exp-superscalar clean
+.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga smoke test test-rv32i exp-bp exp-cache exp-superscalar clean
 
 all: sim
 
@@ -68,6 +68,31 @@ exp-cache:
 
 exp-superscalar:
 	python3 scripts/exp_superscalar.py
+
+synth-fpga:
+	@mkdir -p $(BUILD_DIR)
+	$(MILL) myrv.run --fpga --target-dir generated/fpga_synth --width 2 --bp bht2 --cache 2way --uart-div 434
+	$(YOSYS) -q -l $(BUILD_DIR)/yosys_fpga.log -s scripts/yosys_fpga.ys
+	@grep -A 35 "design hierarchy" $(BUILD_DIR)/yosys_fpga.log | tail -n 30
+
+test-fpga:
+	@mkdir -p $(SW_BUILD_DIR)/fpga_hello $(BUILD_DIR)
+	$(RISCV_GCC) -march=rv32im_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -T sw/common/link.ld \
+		sw/common/crt0.S sw/common/runtime.c sw/apps/hello_c/main.c -lgcc \
+		-o $(SW_BUILD_DIR)/fpga_hello/hello_c.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/fpga_hello/hello_c.elf $(SW_BUILD_DIR)/fpga_hello/hello_c.bin
+	python3 scripts/bin2hex.py $(SW_BUILD_DIR)/fpga_hello/hello_c.bin $(SW_BUILD_DIR)/fpga_hello/hello_c.hex
+	@TOHOST=$$($(RISCV_NM) $(SW_BUILD_DIR)/fpga_hello/hello_c.elf | awk '$$3=="tohost"{print "0x"$$1}'); \
+	$(MILL) myrv.run --fpga --target-dir generated/fpga_sim --width 2 --bp bht2 --cache 2way \
+		--uart-div 8 --tohost $$TOHOST --init-hex $(CURDIR)/$(SW_BUILD_DIR)/fpga_hello/hello_c.hex
+	$(VERILATOR) --cc --exe --build --trace-fst -j 0 \
+		-DENABLE_INITIAL_MEM_ \
+		--Wno-UNUSED --Wno-UNDRIVEN --Wno-WIDTH \
+		-Mdir $(BUILD_DIR)/obj_fpga \
+		-o ../VMyRvFpgaTop \
+		generated/fpga_sim/MyRvFpgaTop.sv sim/fpga_sim_main.cpp
+	$(BUILD_DIR)/VMyRvFpgaTop --uart-div 8 --trace $(SW_BUILD_DIR)/fpga_hello/fpga_uart.fst
 
 clean:
 	rm -rf $(BUILD_DIR) generated $(SW_BUILD_DIR)

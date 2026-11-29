@@ -74,3 +74,10 @@
 - `DualRegFile`: 4-read / 2-write register file with slot-1 write priority and WB→ID bypass.
 - Asymmetric issue rules: Pipe 0 handles all RV32IM + Zicsr + Traps + Mem + Branch; Pipe 1 executes an independent pure-ALU instruction in parallel (with partial-issue skid buffer when slot 1 cannot co-issue).
 - Dual-retire `CommitDebugIO` (`dbg0`, `dbg1`) logs both retired instructions per cycle for bit-for-bit Spike DiffTest, breaking **IPC > 1.0** on ILP-rich code!
+
+## Phase 7: Synthesizable Standalone FPGA SoC Top (`MyRvFpgaTop.scala`)
+- Wraps `MyRvSocTop(enableSimDebug = false)` with:
+  - `OnChipBram.scala`: Dual-port `SyncReadMem` (16 KB BRAM) with `$readmemh` firmware initialization and hardware `tohost` PASS/FAIL LED monitor.
+  - `UartTx.scala`: Real 8N1 hardware UART transmitter with 16-byte TX FIFO and configurable baud divider (`clockHz / baudRate`, e.g., 434 for 50 MHz @ 115200 baud).
+  - 2-FF external reset synchronizer and heartbeat/PASS/FAIL board LEDs.
+- Verified end-to-end via physical-pin 8N1 serial RX waveform decoding (`make test-fpga`) and Yosys synthesis (`make synth-fpga`).
