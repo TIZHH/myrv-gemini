@@ -30,3 +30,11 @@
   - **Load-Use 1-cycle stall** (freezes PC & IF/ID, inserts bubble into ID/EX)
   - **Branch/Jump flush** in EX (2-cycle penalty before Phase 3a branch prediction)
 - Decoupled IMem/DMem handshaking supports both `--mem-latency 0` and multi-cycle memory latencies (`--mem-latency N`) with safe in-flight fetch discard on redirects.
+
+## Phase 2b: RV32M Multi-Cycle MDU & Zicsr Hardware PMU
+- `MulDivUnit.scala`:
+  - Unified 33x33 signed registered multiplier (2-cycle latency, FPGA DSP-friendly) supporting `MUL`, `MULH`, `MULHSU`, `MULHU`.
+  - 32-cycle restoring binary divider supporting `DIV`, `DIVU`, `REM`, `REMU`, with 1-cycle fast-path for `div by 0` and `INT_MIN / -1`.
+  - Clean EX-stage backpressure (`exStall`) freezes IF/ID/EX and inserts a bubble into EX/MEM.
+- `CsrFile.scala`:
+  - Implements `CSRRW/CSRRS/CSRRC/CSRRWI/CSRRSI/CSRRCI`, 64-bit `mcycle`/`minstret`, and synthesizable microarchitecture PMU counters (`mhpmcounter3..9`).

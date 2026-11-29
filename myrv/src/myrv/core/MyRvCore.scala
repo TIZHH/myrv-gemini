@@ -6,14 +6,11 @@ import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.config.CoreConfig
 
 /**
-  * Phase 2a: Classic 5-Stage In-Order Pipelined RV32I Core.
+  * Phase 2b: 5-Stage In-Order Pipelined RV32IM + Zicsr/PMU Core.
   *
-  * Stages: IF -> ID -> EX -> MEM -> WB
-  * Features:
-  *   - Full EX/MEM -> EX and MEM/WB -> EX forwarding + WB -> ID register bypass
-  *   - Load-Use 1-cycle stall (inserts bubble into EX)
-  *   - Branch/Jump resolved in EX (2-cycle flush penalty; branch predictor added in Phase 3a)
-  *   - Decoupled IMem/DMem bus handshaking supporting both 0-cycle and multi-cycle memory latency
+  * Additions over Phase 2a:
+  *   - Multi-cycle RV32M Multiply/Divide Unit (MulDivUnit) with pipeline backpressure (exStall)
+  *   - Zicsr + Synthesizable Hardware PMU counters (mcycle, minstret, mhpmcounter3..9)
   */
 class MyRvCore(val cfg: CoreConfig) extends Module {
   val io = IO(new Bundle {
@@ -31,8 +28,9 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val exMem = RegInit(0.U.asTypeOf(new ExMemReg))
   val memWb = RegInit(0.U.asTypeOf(new MemWbReg))
 
-  // Forward declarations of hazard/stall/redirect signals
+  // Forward declarations of stall / redirect signals
   val memStall      = Wire(Bool())
+  val exStall       = Wire(Bool())
   val loadUseHazard = Wire(Bool())
   val exRedirect    = Wire(Bool())
   val exRedirectPc  = Wire(UInt(32.W))
@@ -45,10 +43,10 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val imemBufValid = RegInit(false.B)
   val imemBufData  = RegInit(0.U(32.W))
 
-  val ifStallBack = memStall || loadUseHazard
+  val ifStallBack = memStall || exStall || loadUseHazard
 
   // Issue fetch request without combinational dependency on dmem.respValid (better FPGA Fmax)
-  val imemReqFire = !imemPending && !imemBufValid && !loadUseHazard && !exRedirect
+  val imemReqFire = !imemPending && !imemBufValid && !loadUseHazard && !exStall && !exRedirect
   io.imem.reqValid := imemReqFire
   io.imem.reqAddr  := pc
 
@@ -57,7 +55,6 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val ifInstValid       = imemBufValid || imemSameCycleResp || imemLateResp
   val ifInstData        = Mux(imemBufValid, imemBufData, io.imem.respData)
 
-  // Track multi-cycle in-flight instruction fetches & redirects safely
   when(exRedirect) {
     imemBufValid := false.B
     when(imemPending && !io.imem.respValid) {
@@ -84,9 +81,8 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     }
   }
 
-  // PC & IF/ID register updates
   val pc4 = pc + 4.U
-  when(exRedirect && !memStall) {
+  when(exRedirect && !memStall && !exStall) {
     pc         := exRedirectPc
     ifId.valid := false.B
   }.elsewhen(!ifStallBack) {
@@ -97,7 +93,6 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
       ifId.pc4   := pc4
       ifId.inst  := ifInstData
     }.otherwise {
-      // Wait for multi-cycle IMEM response: insert bubble into ID
       ifId.valid := false.B
     }
   }
@@ -129,8 +124,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val idUsesRs1 = (idCtrl.op1Sel === Op1Sel.RS1) || idIsCondBranch || (idCtrl.brType === BrType.JALR)
   val idUsesRs2 = (idCtrl.op2Sel === Op2Sel.RS2) || idCtrl.memWrite || idIsCondBranch
 
-  // ID/EX register update
-  when(!memStall) {
+  when(!memStall && !exStall) {
     when(exRedirect || loadUseHazard || !ifId.valid) {
       idEx.valid := false.B
     }.otherwise {
@@ -149,7 +143,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   }
 
   // ============================================================
-  // Stage 3: EX (Execute, Forwarding & Branch Resolution)
+  // Stage 3: EX (ALU, Multi-Cycle MDU, CSR/PMU & Branch Resolution)
   // ============================================================
   val hazard = Module(new HazardUnit)
   hazard.io.idValid    := ifId.valid
@@ -204,25 +198,62 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     )
   )
 
+  // Multi-cycle RV32M unit
+  val exIsMdu = idEx.valid && (idEx.ctrl.mduOp =/= MduOp.NONE)
+  val mdu     = Module(new MulDivUnit)
+  mdu.io.reqValid  := exIsMdu && !mdu.io.busy && !memStall
+  mdu.io.op        := idEx.ctrl.mduOp
+  mdu.io.a         := fwdRs1
+  mdu.io.b         := fwdRs2
+  mdu.io.respReady := !memStall
+
+  exStall := exIsMdu && !mdu.io.respValid
+
+  // Zicsr & Hardware PMU counters
+  val exIsCsr = idEx.valid && (idEx.ctrl.csrOp =/= CsrOp.NONE)
+  val csrFile = Module(new CsrFile)
+  csrFile.io.valid := exIsCsr && !memStall && !exStall
+  csrFile.io.op    := idEx.ctrl.csrOp
+  csrFile.io.addr  := idEx.inst(31, 20)
+  csrFile.io.wdata := Mux(idEx.ctrl.csrImm, Cat(0.U(27.W), idEx.rs1Addr), fwdRs1)
+  csrFile.io.wen   := (idEx.ctrl.csrOp === CsrOp.RW) || (idEx.rs1Addr =/= 0.U)
+
   val brUnit = Module(new BranchUnit)
   brUnit.io.brType := idEx.ctrl.brType
   brUnit.io.rs1    := fwdRs1
   brUnit.io.rs2    := fwdRs2
 
+  val exIsBranch    = idEx.valid && (idEx.ctrl.brType =/= BrType.NONE)
   val exBranchTaken = idEx.valid && brUnit.io.taken
-  exRedirect   := exBranchTaken && !memStall
+  exRedirect   := exBranchTaken && !memStall && !exStall
   exRedirectPc := Mux(idEx.ctrl.brType === BrType.JALR, Cat(alu.io.out(31, 1), 0.U(1.W)), alu.io.out)
+
+  val exResult = Mux(exIsMdu, mdu.io.respData, Mux(exIsCsr, csrFile.io.rdata, alu.io.out))
+
+  // Connect PMU events
+  csrFile.io.pmu.instRetire    := memWb.valid
+  csrFile.io.pmu.branchExec    := exIsBranch && !memStall && !exStall
+  csrFile.io.pmu.branchMispred := exRedirect
+  csrFile.io.pmu.loadUseStall  := loadUseHazard && !memStall && !exStall && !exRedirect
+  csrFile.io.pmu.mduStall      := exStall && !memStall
+  csrFile.io.pmu.memStall      := memStall || (!ifInstValid && !ifStallBack && !exRedirect)
+  csrFile.io.pmu.icacheMiss    := false.B
+  csrFile.io.pmu.dcacheMiss    := false.B
 
   // EX/MEM register update
   when(!memStall) {
-    exMem.valid     := idEx.valid
-    exMem.pc        := idEx.pc
-    exMem.pc4       := idEx.pc4
-    exMem.inst      := idEx.inst
-    exMem.ctrl      := idEx.ctrl
-    exMem.rdAddr    := idEx.rdAddr
-    exMem.aluOut    := alu.io.out
-    exMem.storeData := fwdRs2
+    when(exStall) {
+      exMem.valid := false.B
+    }.otherwise {
+      exMem.valid     := idEx.valid
+      exMem.pc        := idEx.pc
+      exMem.pc4       := idEx.pc4
+      exMem.inst      := idEx.inst
+      exMem.ctrl      := idEx.ctrl
+      exMem.rdAddr    := idEx.rdAddr
+      exMem.aluOut    := exResult
+      exMem.storeData := fwdRs2
+    }
   }
 
   // ============================================================
@@ -275,7 +306,6 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   // ============================================================
   // Stage 5: WB (Writeback & Simulation Commit Trace)
   // ============================================================
-  // RegFile write port is driven directly from memWb above.
   io.dbg.foreach { d =>
     d.valid  := memWb.valid
     d.pc     := memWb.pc
