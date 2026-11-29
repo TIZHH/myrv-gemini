@@ -5,11 +5,10 @@ import chisel3.util._
 
 /**
   * Hardware Performance Monitoring Unit (PMU) event inputs.
-  * All counters are synthesizable CSRs so real hardware metrics can be printed
-  * directly over UART in both Verilator simulation and FPGA boards.
   */
 class PmuEvents extends Bundle {
   val instRetire     = Bool()
+  val instRetire2    = Bool() // optional 2nd retired inst (Phase 6 dual-issue)
   val branchExec     = Bool()
   val branchMispred  = Bool()
   val loadUseStall   = Bool()
@@ -20,19 +19,17 @@ class PmuEvents extends Bundle {
 }
 
 /**
-  * Minimal Zicsr + Synthesizable Hardware Performance Counters (PMU).
+  * Phase 5: Zicsr + M-Mode Privileged Trap CSRs + Hardware PMU.
   *
-  * CSR Map:
+  * M-Mode Privileged CSRs (aligned with RISC-V Priv Spec & Spike):
+  *   0x300 mstatus  (MIE[3], MPIE[7], MPP[12:11])
+  *   0x304 mie      (MSIE[3], MTIE[7], MEIE[11])
+  *   0x305 mtvec    (Direct mode trap vector base)
   *   0x340 mscratch
-  *   0xB00 / 0xB80 mcycle / mcycleh     (mirrors at 0xC00 / 0xC80)
-  *   0xB02 / 0xB82 minstret / minstreth (mirrors at 0xC02 / 0xC82)
-  *   0xB03 mhpmcounter3 : executed branches & jumps
-  *   0xB04 mhpmcounter4 : branch/jump mispredictions (flushes)
-  *   0xB05 mhpmcounter5 : load-use hazard stall cycles
-  *   0xB06 mhpmcounter6 : MDU (mul/div) stall cycles
-  *   0xB07 mhpmcounter7 : memory / cache stall cycles
-  *   0xB08 mhpmcounter8 : I-Cache misses
-  *   0xB09 mhpmcounter9 : D-Cache misses
+  *   0x341 mepc
+  *   0x342 mcause
+  *   0x343 mtval
+  *   0x344 mip      (MTIP[7] wired live from CLINT timerIrq)
   */
 class CsrFile extends Module {
   val io = IO(new Bundle {
@@ -40,15 +37,47 @@ class CsrFile extends Module {
     val op    = Input(CsrOp())
     val addr  = Input(UInt(12.W))
     val wdata = Input(UInt(32.W))
-    val wen   = Input(Bool()) // false for CSRRS/CSRRC with rs1/uimm == 0
+    val wen   = Input(Bool())
     val rdata = Output(UInt(32.W))
-    val pmu   = Input(new PmuEvents)
+
+    // Trap & MRET control
+    val trapTaken  = Input(Bool())
+    val trapPc     = Input(UInt(32.W))
+    val trapCause  = Input(UInt(32.W))
+    val trapVal    = Input(UInt(32.W))
+    val mretTaken  = Input(Bool())
+    val trapTarget = Output(UInt(32.W))
+    val mretTarget = Output(UInt(32.W))
+
+    // Interrupt interface (from CLINT)
+    val timerIrq        = Input(Bool())
+    val timerIrqPending = Output(Bool())
+
+    // Hardware PMU events
+    val pmu = Input(new PmuEvents)
   })
 
-  val mscratch = RegInit(0.U(32.W))
-  val mcycle   = RegInit(0.U(64.W))
-  val minstret = RegInit(0.U(64.W))
+  // M-Mode Privileged CSRs
+  val mstatusMie  = RegInit(false.B)
+  val mstatusMpie = RegInit(false.B)
+  val mstatusMpp  = RegInit(0.U(2.W))
+  val mieReg      = RegInit(0.U(32.W))
+  val mtvec       = RegInit(0.U(32.W))
+  val mscratch    = RegInit(0.U(32.W))
+  val mepc        = RegInit(0.U(32.W))
+  val mcause      = RegInit(0.U(32.W))
+  val mtval       = RegInit(0.U(32.W))
 
+  val mstatusVal = Cat(0.U(19.W), mstatusMpp, 0.U(3.W), mstatusMpie, 0.U(3.W), mstatusMie, 0.U(3.W))
+  val mipVal     = Cat(0.U(24.W), io.timerIrq, 0.U(7.W))
+
+  io.trapTarget      := Cat(mtvec(31, 2), 0.U(2.W))
+  io.mretTarget      := Cat(mepc(31, 2), 0.U(2.W))
+  io.timerIrqPending := mstatusMie && mieReg(7) && io.timerIrq
+
+  // Performance Counters
+  val mcycle      = RegInit(0.U(64.W))
+  val minstret    = RegInit(0.U(64.W))
   val hpmBranch   = RegInit(0.U(32.W))
   val hpmMispred  = RegInit(0.U(32.W))
   val hpmLoadUse  = RegInit(0.U(32.W))
@@ -57,9 +86,9 @@ class CsrFile extends Module {
   val hpmICMiss   = RegInit(0.U(32.W))
   val hpmDCMiss   = RegInit(0.U(32.W))
 
-  // Continuous hardware counter increments
   mcycle := mcycle + 1.U
-  when(io.pmu.instRetire)    { minstret    := minstret + 1.U }
+  val retireInc = io.pmu.instRetire.asUInt +& io.pmu.instRetire2.asUInt
+  when(retireInc =/= 0.U)    { minstret    := minstret + retireInc }
   when(io.pmu.branchExec)    { hpmBranch   := hpmBranch + 1.U }
   when(io.pmu.branchMispred) { hpmMispred  := hpmMispred + 1.U }
   when(io.pmu.loadUseStall)  { hpmLoadUse  := hpmLoadUse + 1.U }
@@ -68,10 +97,17 @@ class CsrFile extends Module {
   when(io.pmu.icacheMiss)    { hpmICMiss   := hpmICMiss + 1.U }
   when(io.pmu.dcacheMiss)    { hpmDCMiss   := hpmDCMiss + 1.U }
 
-  // Read mux
+  // CSR Read Mux
   val rval = MuxLookup(io.addr, 0.U(32.W))(
     Seq(
+      "h300".U -> mstatusVal,
+      "h304".U -> mieReg,
+      "h305".U -> mtvec,
       "h340".U -> mscratch,
+      "h341".U -> mepc,
+      "h342".U -> mcause,
+      "h343".U -> mtval,
+      "h344".U -> mipVal,
       "hB00".U -> mcycle(31, 0),
       "hB80".U -> mcycle(63, 32),
       "hC00".U -> mcycle(31, 0),
@@ -89,13 +125,12 @@ class CsrFile extends Module {
       "hB09".U -> hpmDCMiss,
       "hF11".U -> 0.U(32.W),
       "hF12".U -> 0.U(32.W),
-      "hF13".U -> "h20260001".U(32.W),
+      "hF13".U -> "h20260005".U(32.W),
       "hF14".U -> 0.U(32.W)
     )
   )
   io.rdata := rval
 
-  // Write logic (takes effect on CSRRW or non-zero CSRRS/CSRRC)
   val newVal = MuxLookup(io.op, rval)(
     Seq(
       CsrOp.RW -> io.wdata,
@@ -104,9 +139,31 @@ class CsrFile extends Module {
     )
   )
 
-  when(io.valid && io.wen && (io.op =/= CsrOp.NONE)) {
+  // Trap / MRET state transitions have priority over normal CSR writes
+  when(io.trapTaken) {
+    mepc        := Cat(io.trapPc(31, 2), 0.U(2.W))
+    mcause      := io.trapCause
+    mtval       := io.trapVal
+    mstatusMpie := mstatusMie
+    mstatusMie  := false.B
+    mstatusMpp  := 3.U(2.W)
+  }.elsewhen(io.mretTaken) {
+    mstatusMie  := mstatusMpie
+    mstatusMpie := true.B
+    mstatusMpp  := 0.U(2.W)
+  }.elsewhen(io.valid && io.wen && (io.op =/= CsrOp.NONE)) {
     switch(io.addr) {
+      is("h300".U) {
+        mstatusMie  := newVal(3)
+        mstatusMpie := newVal(7)
+        mstatusMpp  := newVal(12, 11)
+      }
+      is("h304".U) { mieReg := newVal & "h00000888".U(32.W) }
+      is("h305".U) { mtvec := Cat(newVal(31, 2), 0.U(2.W)) }
       is("h340".U) { mscratch := newVal }
+      is("h341".U) { mepc := Cat(newVal(31, 2), 0.U(2.W)) }
+      is("h342".U) { mcause := newVal }
+      is("h343".U) { mtval := newVal }
       is("hB00".U) { mcycle := Cat(mcycle(63, 32), newVal) }
       is("hB80".U) { mcycle := Cat(newVal, mcycle(31, 0)) }
       is("hB02".U) { minstret := Cat(minstret(63, 32), newVal) }

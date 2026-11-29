@@ -94,8 +94,11 @@ class Decoder extends Module {
     CSRRSI -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.RS,   Y, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
     CSRRCI -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.RC,   Y, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
 
-    // Fence
-    FENCE  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE)
+    // Fence & System
+    FENCE  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    ECALL  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    EBREAK -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    MRET   -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE)
   )
 
   val decoded = ListLookup(io.inst, default, table)
@@ -116,4 +119,7 @@ class Decoder extends Module {
   io.ctrl.memUnsig := decoded(13).asTypeOf(Bool())
   io.ctrl.brType   := BrType.safe(decoded(14).asUInt)._1
   io.ctrl.isFence  := (io.inst(6, 0) === "b0001111".U)
+  io.ctrl.isEcall  := (io.inst === "h00000073".U)
+  io.ctrl.isEbreak := (io.inst === "h00100073".U)
+  io.ctrl.isMret   := (io.inst === "h30200073".U)
 }

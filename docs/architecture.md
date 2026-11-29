@@ -63,3 +63,8 @@
 - `MulPipe` + `DivUnit` (`MulDivUnit.scala`):
   - `MUL/MULH/MULHSU/MULHU` pipelined across `EX -> MEM` (zero `exStall`, FPGA DSP-friendly registered inputs; 1-cycle Mul-Use stall only if immediately dependent).
   - `DIV/DIVU/REM/REMU` remain in the 32-cycle iterative restoring divider.
+
+## Phase 5: M-Mode Privileged Exceptions & CLINT Timer Interrupts
+- M-mode CSRs (`CsrFile.scala`): `mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mip`.
+- Precise synchronous exceptions (`ECALL`, `EBREAK`, Illegal Instruction) and `MRET` verified bit-for-bit against Spike (`sw/tests/priv/test_traps.S`).
+- On-chip CLINT timer (`Clint.scala` at `0x0200_0000`, uncached MMIO bypassed by DCache) with `mtime`/`mtimecmp` driving preemptive Machine Timer Interrupts (`mcause = 0x80000007`, verified by `sw/apps/timer_irq`).
