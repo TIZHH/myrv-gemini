@@ -20,3 +20,13 @@
   - `Alu.scala` + `BranchUnit.scala`: 32-bit ALU & 6-way branch evaluator
   - `Lsu.scala`: Byte/halfword/word lane shifting & sign/zero extension
 - All 37+ RV32I base instructions complete in 1 clock cycle (IPC = 1.000 under 0-cycle ideal memory), verified bit-for-bit against Spike.
+
+## Phase 2a: 5-Stage In-Order Pipeline
+- Stages: `IF -> [IfIdReg] -> ID -> [IdExReg] -> EX -> [ExMemReg] -> MEM -> [MemWbReg] -> WB`
+- Hazard handling (`HazardUnit.scala`):
+  - **EX/MEM -> EX forwarding** (ALU result or `PC+4` for JAL/JALR)
+  - **MEM/WB -> EX forwarding** (ALU, Load, or `PC+4` result)
+  - **WB -> ID internal bypass** in `RegFile(enableWbBypass = true)`
+  - **Load-Use 1-cycle stall** (freezes PC & IF/ID, inserts bubble into ID/EX)
+  - **Branch/Jump flush** in EX (2-cycle penalty before Phase 3a branch prediction)
+- Decoupled IMem/DMem handshaking supports both `--mem-latency 0` and multi-cycle memory latencies (`--mem-latency N`) with safe in-flight fetch discard on redirects.

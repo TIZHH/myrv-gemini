@@ -224,25 +224,24 @@ int main(int argc, char** argv) {
       top->io_dmem_respValid = 0;
       top->eval();
 
-      // 2. Drive instruction fetch response and settle (needed by single-cycle core)
-      if (top->io_imem_reqValid) {
-        top->io_imem_respValid = 1;
-        top->io_imem_respData  = mem.read_word(top->io_imem_reqAddr);
-      } else {
-        top->io_imem_respValid = 0;
-        top->io_imem_respData  = 0;
+      // Combinational settle (2 passes handles both single-cycle IMEM->DMEM and pipelined DMEM->IMEM)
+      for (int iter = 0; iter < 2; ++iter) {
+        if (top->io_imem_reqValid) {
+          top->io_imem_respValid = 1;
+          top->io_imem_respData  = mem.read_word(top->io_imem_reqAddr);
+        } else {
+          top->io_imem_respValid = 0;
+          top->io_imem_respData  = 0;
+        }
+        if (top->io_dmem_reqValid) {
+          top->io_dmem_respValid = 1;
+          top->io_dmem_respRdata = top->io_dmem_reqWrite ? 0u : mem.read_word(top->io_dmem_reqAddr);
+        } else {
+          top->io_dmem_respValid = 0;
+          top->io_dmem_respRdata = 0;
+        }
+        top->eval();
       }
-      top->eval();
-
-      // 3. Drive data memory response and settle
-      if (top->io_dmem_reqValid) {
-        top->io_dmem_respValid = 1;
-        top->io_dmem_respRdata = top->io_dmem_reqWrite ? 0u : mem.read_word(top->io_dmem_reqAddr);
-      } else {
-        top->io_dmem_respValid = 0;
-        top->io_dmem_respRdata = 0;
-      }
-      top->eval();
     } else {
       // Registered multi-cycle memory latency mode (latency >= 1)
       top->io_imem_reqReady  = !imem_op.active;
