@@ -1,0 +1,27 @@
+# Mill / Scala / Chisel build artifacts
+out/
+.bsp/
+.metals/
+.bloop/
+*.log
+
+# Generated RTL & simulation artifacts
+build/
+generated/
+*.vcd
+*.fst
+*.fst.hier
+
+# Compiled RISC-V binaries
+sw/build/
+*.elf
+*.bin
+*.hex
+*.dump
+*.o
+
+# Python / OS
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

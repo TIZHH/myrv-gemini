@@ -1,0 +1,13 @@
+# Yosys synthesizability & cell-count check script
+# Usage: yosys -s scripts/yosys_check.ys
+read_verilog -sv generated/synth/MyRvSocTop.sv
+hierarchy -check -top MyRvSocTop
+proc
+opt
+fsm
+opt
+memory -nomap
+opt
+techmap
+opt
+stat

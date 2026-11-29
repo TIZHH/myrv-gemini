@@ -1,0 +1,419 @@
+#include <verilated.h>
+#include <verilated_fst_c.h>
+#include "VMyRvSocTop.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+static constexpr uint32_t RAM_BASE   = 0x80000000u;
+static constexpr uint32_t RAM_SIZE   = 16u * 1024u * 1024u; // 16 MB
+static constexpr uint32_t UART_TX    = 0x10000000u;
+static constexpr uint32_t UART_LSR   = 0x10000005u; // NS16550 Line Status Register (TX empty = 0x60)
+
+struct SimConfig {
+  std::string bin_path;
+  std::string trace_path;
+  std::string commit_log_path;
+  uint32_t tohost_addr = 0;
+  uint64_t max_cycles  = 2000000;
+  uint32_t mem_latency = 0; // 0 = combinational (same-cycle), >=1 = registered multi-cycle latency
+  bool quiet_uart      = false;
+};
+
+struct Memory {
+  std::vector<uint8_t> ram;
+
+  Memory() : ram(RAM_SIZE, 0) {}
+
+  bool load_bin(const std::string& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) {
+      std::fprintf(stderr, "[sim] ERROR: cannot open binary '%s'\n", path.c_str());
+      return false;
+    }
+    std::streamsize sz = f.tellg();
+    if (sz < 0 || static_cast<uint64_t>(sz) > RAM_SIZE) {
+      std::fprintf(stderr, "[sim] ERROR: binary too large (%lld bytes)\n", (long long)sz);
+      return false;
+    }
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(ram.data()), sz)) {
+      std::fprintf(stderr, "[sim] ERROR: failed to read binary '%s'\n", path.c_str());
+      return false;
+    }
+    return true;
+  }
+
+  uint32_t read_word(uint32_t addr) const {
+    uint32_t aligned = addr & ~0x3u;
+    if (aligned >= RAM_BASE && (aligned - RAM_BASE + 4) <= RAM_SIZE) {
+      uint32_t off = aligned - RAM_BASE;
+      return static_cast<uint32_t>(ram[off]) |
+             (static_cast<uint32_t>(ram[off + 1]) << 8) |
+             (static_cast<uint32_t>(ram[off + 2]) << 16) |
+             (static_cast<uint32_t>(ram[off + 3]) << 24);
+    }
+    if (aligned == 0x10000004u) {
+      // LSR at byte offset 1 (0x10000005): Transmitter holding register empty (0x60)
+      return 0x00006000u;
+    }
+    return 0;
+  }
+
+  // Returns true if tohost was written with a non-zero value
+  bool write_word(uint32_t addr, uint32_t wdata, uint8_t wmask,
+                  uint32_t tohost_addr, bool quiet_uart, uint32_t& tohost_val) {
+    uint32_t aligned = addr & ~0x3u;
+    if (aligned == UART_TX && (wmask & 0x1u)) {
+      char ch = static_cast<char>(wdata & 0xFFu);
+      if (!quiet_uart) {
+        std::fputc(ch, stdout);
+        std::fflush(stdout);
+      }
+      return false;
+    }
+    if (aligned >= RAM_BASE && (aligned - RAM_BASE + 4) <= RAM_SIZE) {
+      uint32_t off = aligned - RAM_BASE;
+      for (int b = 0; b < 4; ++b) {
+        if ((wmask >> b) & 1u) {
+          ram[off + b] = static_cast<uint8_t>((wdata >> (8 * b)) & 0xFFu);
+        }
+      }
+      if (tohost_addr != 0 && aligned == (tohost_addr & ~0x3u)) {
+        uint32_t v = read_word(aligned);
+        if (v != 0) {
+          tohost_val = v;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+};
+
+struct PendingBusOp {
+  bool     active   = false;
+  bool     is_write = false;
+  uint32_t addr     = 0;
+  uint32_t wdata    = 0;
+  uint8_t  wmask    = 0;
+  uint32_t wait_cnt = 0;
+};
+
+static bool parse_args(int argc, char** argv, SimConfig& cfg) {
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    auto need_next = [&](const char* opt) -> const char* {
+      if (i + 1 >= argc) {
+        std::fprintf(stderr, "[sim] ERROR: missing value for %s\n", opt);
+        std::exit(2);
+      }
+      return argv[++i];
+    };
+    if (a == "--bin") {
+      cfg.bin_path = need_next("--bin");
+    } else if (a == "--trace") {
+      cfg.trace_path = need_next("--trace");
+    } else if (a == "--commit-log") {
+      cfg.commit_log_path = need_next("--commit-log");
+    } else if (a == "--tohost-addr") {
+      cfg.tohost_addr = static_cast<uint32_t>(std::stoul(need_next("--tohost-addr"), nullptr, 0));
+    } else if (a == "--max-cycles") {
+      cfg.max_cycles = std::stoull(need_next("--max-cycles"), nullptr, 0);
+    } else if (a == "--mem-latency") {
+      cfg.mem_latency = static_cast<uint32_t>(std::stoul(need_next("--mem-latency"), nullptr, 0));
+    } else if (a == "--quiet-uart") {
+      cfg.quiet_uart = true;
+    } else if (a[0] != '-' && cfg.bin_path.empty()) {
+      cfg.bin_path = a;
+    } else {
+      std::fprintf(stderr, "[sim] Unknown option: %s\n", a.c_str());
+      return false;
+    }
+  }
+  if (cfg.bin_path.empty()) {
+    std::fprintf(stderr, "Usage: %s --bin <prog.bin> [--tohost-addr 0x...] [--commit-log out.log] [--trace out.fst] [--mem-latency N] [--max-cycles N]\n", argv[0]);
+    return false;
+  }
+  return true;
+}
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+
+  SimConfig cfg;
+  if (!parse_args(argc, argv, cfg)) return 2;
+
+  Memory mem;
+  if (!mem.load_bin(cfg.bin_path)) return 2;
+
+  std::FILE* commit_fp = nullptr;
+  if (!cfg.commit_log_path.empty()) {
+    commit_fp = std::fopen(cfg.commit_log_path.c_str(), "w");
+    if (!commit_fp) {
+      std::fprintf(stderr, "[sim] ERROR: cannot open commit log '%s'\n", cfg.commit_log_path.c_str());
+      return 2;
+    }
+  }
+
+  auto* top = new VMyRvSocTop;
+  VerilatedFstC* tfp = nullptr;
+  if (!cfg.trace_path.empty()) {
+    Verilated::traceEverOn(true);
+    tfp = new VerilatedFstC;
+    top->trace(tfp, 99);
+    tfp->open(cfg.trace_path.c_str());
+  }
+
+  uint64_t sim_time = 0;
+  auto dump_wave = [&]() {
+    if (tfp) tfp->dump(sim_time);
+    sim_time++;
+  };
+
+  // Initialize inputs
+  top->clock = 0;
+  top->reset = 1;
+  top->io_imem_reqReady  = 0;
+  top->io_imem_respValid = 0;
+  top->io_imem_respData  = 0;
+  top->io_dmem_reqReady  = 0;
+  top->io_dmem_respValid = 0;
+  top->io_dmem_respRdata = 0;
+
+  // Hold reset for 4 cycles
+  for (int r = 0; r < 4; ++r) {
+    top->clock = 0;
+    top->eval();
+    dump_wave();
+    top->clock = 1;
+    top->eval();
+    dump_wave();
+  }
+  top->reset = 0;
+
+  PendingBusOp imem_op;
+  PendingBusOp dmem_op;
+
+  // Registered responses for latency >= 1 mode
+  bool     imem_resp_v = false;
+  uint32_t imem_resp_d = 0;
+  bool     dmem_resp_v = false;
+  uint32_t dmem_resp_d = 0;
+
+  bool     halted     = false;
+  uint32_t tohost_val = 0;
+  uint64_t cycles     = 0;
+  uint64_t retired    = 0;
+
+  for (cycles = 0; cycles < cfg.max_cycles && !halted; ++cycles) {
+    top->clock = 0;
+
+    if (cfg.mem_latency == 0) {
+      // Combinational (0-cycle) memory response mode:
+      // 1. Evaluate CPU outputs
+      top->io_imem_reqReady  = 1;
+      top->io_dmem_reqReady  = 1;
+      top->io_imem_respValid = 0;
+      top->io_dmem_respValid = 0;
+      top->eval();
+
+      // 2. Drive instruction fetch response and settle (needed by single-cycle core)
+      if (top->io_imem_reqValid) {
+        top->io_imem_respValid = 1;
+        top->io_imem_respData  = mem.read_word(top->io_imem_reqAddr);
+      } else {
+        top->io_imem_respValid = 0;
+        top->io_imem_respData  = 0;
+      }
+      top->eval();
+
+      // 3. Drive data memory response and settle
+      if (top->io_dmem_reqValid) {
+        top->io_dmem_respValid = 1;
+        top->io_dmem_respRdata = top->io_dmem_reqWrite ? 0u : mem.read_word(top->io_dmem_reqAddr);
+      } else {
+        top->io_dmem_respValid = 0;
+        top->io_dmem_respRdata = 0;
+      }
+      top->eval();
+    } else {
+      // Registered multi-cycle memory latency mode (latency >= 1)
+      top->io_imem_reqReady  = !imem_op.active;
+      top->io_imem_respValid = imem_resp_v;
+      top->io_imem_respData  = imem_resp_d;
+
+      top->io_dmem_reqReady  = !dmem_op.active;
+      top->io_dmem_respValid = dmem_resp_v;
+      top->io_dmem_respRdata = dmem_resp_d;
+      top->eval();
+    }
+
+    dump_wave();
+
+    // Sample commit debug trace right before posedge clock
+    if (top->io_dbg_valid) {
+      retired++;
+      if (commit_fp) {
+        if (top->io_dbg_rdWen && top->io_dbg_rdAddr != 0) {
+          std::fprintf(commit_fp, "0x%08x 0x%08x x%u 0x%08x\n",
+                       top->io_dbg_pc, top->io_dbg_inst,
+                       static_cast<unsigned>(top->io_dbg_rdAddr),
+                       top->io_dbg_rdData);
+        } else {
+          std::fprintf(commit_fp, "0x%08x 0x%08x\n",
+                       top->io_dbg_pc, top->io_dbg_inst);
+        }
+      }
+    }
+
+    // Commit memory side effects / advance latency state machines on posedge
+    if (cfg.mem_latency == 0) {
+      if (top->io_dmem_reqValid && top->io_dmem_reqWrite) {
+        if (mem.write_word(top->io_dmem_reqAddr, top->io_dmem_reqWdata,
+                           static_cast<uint8_t>(top->io_dmem_reqWmask),
+                           cfg.tohost_addr, cfg.quiet_uart, tohost_val)) {
+          halted = true;
+        }
+      }
+    } else {
+      // Clear single-cycle response pulses before computing next cycle's outputs
+      imem_resp_v = false;
+      dmem_resp_v = false;
+
+      // Accept new IMEM request
+      if (!imem_op.active && top->io_imem_reqValid && top->io_imem_reqReady) {
+        imem_op.active   = true;
+        imem_op.addr     = top->io_imem_reqAddr;
+        imem_op.wait_cnt = cfg.mem_latency;
+      }
+      if (imem_op.active) {
+        if (imem_op.wait_cnt <= 1) {
+          imem_resp_v    = true;
+          imem_resp_d    = mem.read_word(imem_op.addr);
+          imem_op.active = false;
+        } else {
+          imem_op.wait_cnt--;
+        }
+      }
+
+      // Accept new DMEM request
+      if (!dmem_op.active && top->io_dmem_reqValid && top->io_dmem_reqReady) {
+        dmem_op.active   = true;
+        dmem_op.is_write = top->io_dmem_reqWrite;
+        dmem_op.addr     = top->io_dmem_reqAddr;
+        dmem_op.wdata    = top->io_dmem_reqWdata;
+        dmem_op.wmask    = static_cast<uint8_t>(top->io_dmem_reqWmask);
+        // Uncached MMIO UART/tohost completes in 1 cycle; RAM obeys mem_latency
+        bool is_mmio = (dmem_op.addr < RAM_BASE);
+        dmem_op.wait_cnt = is_mmio ? 1u : cfg.mem_latency;
+      }
+      if (dmem_op.active) {
+        if (dmem_op.wait_cnt <= 1) {
+          dmem_resp_v = true;
+          if (dmem_op.is_write) {
+            dmem_resp_d = 0;
+            if (mem.write_word(dmem_op.addr, dmem_op.wdata, dmem_op.wmask,
+                               cfg.tohost_addr, cfg.quiet_uart, tohost_val)) {
+              halted = true;
+            }
+          } else {
+            dmem_resp_d = mem.read_word(dmem_op.addr);
+          }
+          dmem_op.active = false;
+        } else {
+          dmem_op.wait_cnt--;
+        }
+      }
+    }
+
+    // Rising clock edge
+    top->clock = 1;
+    top->eval();
+    dump_wave();
+
+    // If tohost was written in latency==0 mode, allow 2 more cycles only if needed?
+    // Actually in pipelined mode, the store to tohost happens in MEM and commits in WB (1 cycle later).
+    // Let's keep track of halted_countdown so WB commits the tohost store cleanly!
+    if (halted) {
+      // Drain 2 extra cycles so the tohost store retires cleanly in WB for DiffTest
+      for (int drain = 0; drain < 2; ++drain) {
+        top->clock = 0;
+        if (cfg.mem_latency == 0) {
+          top->io_imem_reqReady  = 1;
+          top->io_dmem_reqReady  = 1;
+          top->io_imem_respValid = top->io_imem_reqValid ? 1 : 0;
+          top->io_imem_respData  = top->io_imem_reqValid ? mem.read_word(top->io_imem_reqAddr) : 0;
+          top->io_dmem_respValid = top->io_dmem_reqValid ? 1 : 0;
+          top->io_dmem_respRdata = 0;
+        } else {
+          top->io_imem_reqReady  = 0;
+          top->io_imem_respValid = 0;
+          top->io_dmem_reqReady  = 0;
+          top->io_dmem_respValid = dmem_resp_v;
+          top->io_dmem_respRdata = 0;
+          dmem_resp_v = false;
+        }
+        top->eval();
+        dump_wave();
+        if (top->io_dbg_valid) {
+          retired++;
+          if (commit_fp) {
+            if (top->io_dbg_rdWen && top->io_dbg_rdAddr != 0) {
+              std::fprintf(commit_fp, "0x%08x 0x%08x x%u 0x%08x\n",
+                           top->io_dbg_pc, top->io_dbg_inst,
+                           static_cast<unsigned>(top->io_dbg_rdAddr),
+                           top->io_dbg_rdData);
+            } else {
+              std::fprintf(commit_fp, "0x%08x 0x%08x\n",
+                           top->io_dbg_pc, top->io_dbg_inst);
+            }
+          }
+        }
+        top->clock = 1;
+        top->eval();
+        dump_wave();
+      }
+      break;
+    }
+  }
+
+  if (commit_fp) std::fclose(commit_fp);
+  if (tfp) {
+    tfp->close();
+    delete tfp;
+  }
+  delete top;
+
+  double ipc = (cycles > 0) ? (static_cast<double>(retired) / static_cast<double>(cycles)) : 0.0;
+
+  if (cfg.tohost_addr == 0) {
+    // Phase 0 smoke mode (no tohost halt expected)
+    std::fprintf(stderr, "[sim] Finished %llu cycles, retired=%llu, IPC=%.3f\n",
+                 (unsigned long long)cycles, (unsigned long long)retired, ipc);
+    return 0;
+  }
+
+  if (!halted) {
+    std::fprintf(stderr, "[sim] TIMEOUT after %llu cycles (retired=%llu)\n",
+                 (unsigned long long)cycles, (unsigned long long)retired);
+    return 1;
+  }
+
+  if (tohost_val == 1) {
+    std::fprintf(stderr, "[sim] PASS (tohost=1) | cycles=%llu retired=%llu IPC=%.3f\n",
+                 (unsigned long long)cycles, (unsigned long long)retired, ipc);
+    return 0;
+  } else {
+    std::fprintf(stderr, "[sim] FAIL (tohost=0x%08x, test#%u) | cycles=%llu retired=%llu\n",
+                 tohost_val, tohost_val >> 1,
+                 (unsigned long long)cycles, (unsigned long long)retired);
+    return 1;
+  }
+}
