@@ -1,21 +1,21 @@
-# MyRV-Gemini 逐 Commit 微架构学习指南与实验报告
+# MyRV-Gemini 逐 Commit 微架构学习指南与实验报告（Phase 0 → Phase 7）
 
-本项目将一颗 **RV32IM + 分支预测 + I/D-Cache + 硬件 PMU** 处理器拆分为 **6 个递进式功能 Commit**，每个 Commit 均可独立编译、生成 SystemVerilog、通过 Verilator 仿真、**Spike 逐指令 DiffTest** 以及 **Yosys 可综合性检查**。
+本项目从零开始，用 **Chisel 6 + Mill 1.4** 逐步演化出一颗 **2-Wide 超标量 RV32IM + Tournament 分支预测 + 流水化乘法器 + 2-Way I/D-Cache + M-Mode 异常与 CLINT 定时中断 + 可综合独立 FPGA SoC（BRAM + 8N1 硬件 UART TX）** 处理器。
+
+全流程划分为 **10 个功能清晰的 Git Commit**，每一个阶段均可独立编译、导出 FST 波形、通过 **Spike 逐指令 DiffTest** 以及 **Yosys 可综合性检查**。
 
 ---
 
 ## 一、如何按 Commit 循序渐进学习
 
-你可以用 `git log --oneline` 查看提交历史，并用 `git checkout <commit>` 或 `git diff <prev>..<curr>` 对照学习：
-
 ```bash
 # 查看完整提交历史
-git log --oneline --stat
+git log --oneline
 
-# 例如：对比单周期 CPU (Phase 1) 到五级流水线 (Phase 2a) 的改动
-git diff ee09ed7..68b71dd -- myrv/src/myrv/core/
+# 对比任意两个阶段的微架构演进（例如单发射 -> 2-Wide 超标量）
+git diff 6bf6c76..3878c95 -- myrv/src/myrv/core/
 
-# 切到任意阶段亲自运行仿真并导出 FST 波形用 GTKWave 查看
+# 切到任意阶段跑测试并导出 FST 波形用 GTKWave 观察
 git checkout 68b71dd
 make sim
 python3 scripts/run_tests.py --suite pipeline --march rv32i --trace
@@ -24,104 +24,75 @@ gtkwave sw/build/pipeline/test_hazards/test_hazards.fst
 
 ---
 
-## 二、各阶段学习要点与阅读路径
+## 二、全阶段 Commit 导读
 
-### 1. Phase 0 (`28da8f7`)：工程脚手架与验证闭环
-- **核心文件**：`build.mill`、`myrv/src/myrv/bus/MemBus.scala`、`sim/sim_main.cpp`、`scripts/difftest.py`、`scripts/yosys_check.ys`
-- **学习重点**：
-  - 理解 `CoreConfig(enableSimDebug = true/false)` 如何通过 Chisel 的 `Option[CommitDebugIO]` 做到「仿真带 DiffTest 钩子、综合零额外开销」。
-  - 理解 `sim_main.cpp` 如何通过 `0x1000_0000`（NS16550 兼容 UART）和 `tohost` 符号实现与 Spike 完全一致的裸机运行环境。
-  - 理解 `scripts/difftest.py` 如何抓取 Spike 的 `--log-commits` 日志，从 `0x8000_0000` 起逐条比对 `(pc, inst, rd, wdata)`。
-
-### 2. Phase 1 (`ee09ed7`)：RV32I 单周期基线
-- **核心文件**：`InstDefs.scala`、`Decoder.scala`、`ImmGen.scala`、`RegFile.scala`、`Alu.scala`、`BranchUnit.scala`、`Lsu.scala`、`MyRvCore.scala`
-- **学习重点**：
-  - Chisel 中用 `BitPat` + `ListLookup` 写清晰译码表的方法，以及 `ChiselEnum.safe` 消除综合告警。
-  - `LsuAligner` 如何按地址低 2 位做字节/半字移位、生成 4-bit `wmask`，以及 `LB/LH` 符号扩展 vs `LBU/LHU` 零扩展。
-  - 观察 `apps/hello_c` 在单周期核心上 **IPC = 1.000**（2,271 周期完成 2,271 条指令）。
-
-### 3. Phase 2a (`68b71dd`)：经典五级顺序流水线
-- **核心文件**：`PipelineRegs.scala`、`HazardUnit.scala`、`MyRvCore.scala`、`sw/tests/pipeline/test_hazards.S`
-- **学习重点**：
-  - 用 `git diff ee09ed7..68b71dd` 直观看到同一批 Phase 1 组合逻辑模块如何被 `IfIdReg / IdExReg / ExMemReg / MemWbReg` 切分为 5 级流水。
-  - 重点看 `HazardUnit.scala` 中的三条前递优先级：**EX/MEM → EX**（高于）**MEM/WB → EX**（高于）**WB → ID 寄存器堆内部旁路**；同时注意 `JAL/JALR` 的写回数据是 `pc4` 而非 `aluOut`。
-  - 观察 `sw/tests/pipeline/test_hazards.S` 的波形，重点看 `loadUseHazard` 插入气泡（bubble）与分支跳转在 EX 级冲刷 `IF/ID`、`ID/EX`（2 周期惩罚）。
-
-### 4. Phase 2b (`f8aaae2`)：RV32M 多周期乘除法与硬件 PMU
-- **核心文件**：`MulDivUnit.scala`、`CsrFile.scala`、`sw/tests/rv32m/test_muldiv.S`、`sw/apps/bench/main.c`
-- **学习重点**：
-  - **FPGA 友好设计**：乘法用统一 33×33 有符号寄存器流水乘法（2 周期，可映射到 FPGA DSP48），除法用 32 周期恢复余数迭代除法器，避免组合逻辑炸时序；对 `div by 0` 和 `INT_MIN / -1` 做 1 周期快路径。
-  - **可综合性能计数器（PMU）**：`CsrFile.scala` 中的 `mcycle`、`minstret` 和 `mhpmcounter3..9` 全部是可综合硬件寄存器，跑在仿真或真实 FPGA 上都能通过串口直接打印精确的周期账单：
-    `总周期(38,736) ≈ 指令数(27,074) + 分支误预测惩罚(3,180×2=6,360) + Load-Use(203) + MDU(5,100)`。
-
-### 5. Phase 3a (`fd82c28`)：前端分支预测（BTB / 2-bit BHT / GShare / RAS）
-- **核心文件**：`Bpu.scala`、`MyRvCore.scala`、`scripts/exp_bp.py`
-- **学习重点**：
-  - IF 级预测元数据（`predTaken`, `predTarget`, `predPhtIdx`, `predRasSp`）随指令流经 `IF → ID → EX`，EX 级比对真实结果，预测正确 **0 周期惩罚**，误预测时跳转到 `actualNextPc`（兼容「预测跳但实际不跳」回退到 `pc+4`）。
-  - 观察 `GShareRas` 中 RAS 栈指针（`rasSp`）的推测压栈/弹栈与 EX 级检查点恢复机制。
-
-### 6. Phase 3b (`660b7c9`)：FPGA 友好 `SyncReadMem` I-Cache & 写回 D-Cache
-- **核心文件**：`myrv/src/myrv/cache/ICache.scala`、`myrv/src/myrv/cache/DCache.scala`、`MyRvSocTop.scala`、`sw/apps/cache_bench/main.c`
-- **学习重点**：
-  - **BRAM 推断**：Data Array 和 Tag Array 均使用 Chisel `SyncReadMem`，Yosys 综合自动保留为独立存储模块（`dataArrays_32x128` / `tagArrays_32x23`），不会展开成海量触发器。
-  - **流式单周期取指（Streaming Fetch）**：`ICache` 在 `sLookup` 命中同时拉高 `cpu.reqReady`，配合 `MyRvCore` 的 `imemStreamReq` 直接把下一条 `predPc` 送入 `SyncReadMem`，使同步读 BRAM 也能实现 **I-Cache 命中 0 停顿（峰值 1 指令/周期）**。
-  - **经典流水线 Bug 案例**：看 `MyRvCore.scala` 中 `when(memStall || exStall) { idEx.rs1Data := fwdRs1; idEx.rs2Data := fwdRs2 }`——当多周期 D-Cache 停顿时，`MEM/WB` 会排空写回寄存器堆，若被冻结的 `ID/EX` 不提前锁存旁路数据，解除停顿后会读到旧值。这是一个教科书级的真实 Bug。
-  - **写回缓存与 `FENCE`**：`DCache` 采用 Write-Back + Write-Allocate + MMIO 直通（`< 0x8000_0000`），并通过标准 RISC-V `fence` 指令触发脏行刷回主存。
+| 阶段 | Commit | 核心文件 | 学习重点 |
+| :--- | :--- | :--- | :--- |
+| **Phase 0** | `28da8f7` | `build.mill`, `MemBus.scala`, `sim_main.cpp`, `difftest.py` | 仿真/综合隔离（`enableSimDebug`）、Spike DiffTest 原理、Yosys 综合脚本 |
+| **Phase 1** | `ee09ed7` | `Decoder.scala`, `ImmGen.scala`, `Alu.scala`, `Lsu.scala`, `MyRvCore.scala` | RV32I 单周期数据通路、`ListLookup` 译码、字节/半字对齐与符号扩展 |
+| **Phase 2a** | `68b71dd` | `PipelineRegs.scala`, `HazardUnit.scala`, `test_hazards.S` | 五级流水线切分、三级前递优先级、Load-Use 气泡、EX 分支冲刷、多周期总线握手 |
+| **Phase 2b** | `f8aaae2` | `MulDivUnit.scala`, `CsrFile.scala`, `test_muldiv.S`, `apps/bench` | RV32M 乘除边角（`/0`、`INT_MIN/-1`）、可综合硬件 PMU 周期账单 |
+| **Phase 3a** | `fd82c28` | `Bpu.scala`, `exp_bp.py` | BTB + 2-bit PHT / GShare + 8 项推测 RAS、EX 验证与 0 周期命中 |
+| **Phase 3b** | `660b7c9` | `ICache.scala`, `DCache.scala`, `apps/cache_bench`, `exp_cache.py` | `SyncReadMem` BRAM 推断、流式单周期取指、写回缓存与 `FENCE` 脏行刷回、停顿期 WB 旁路锁存 Bug 修复 |
+| **Phase 4** | `17f00fd` | `Bpu.scala`, `MulDivUnit.scala` (`MulPipe` + `DivUnit`) | IF 推测 GHR + 检查点恢复、Tournament 选择器、EX→MEM 两级流水化乘法器（消除 71.5% MDU 停顿） |
+| **Phase 5** | `6bf6c76` | `CsrFile.scala`, `Clint.scala`, `test_traps.S`, `apps/timer_irq` | M-Mode 精确异常（`ECALL`/`EBREAK`/非法指令/`MRET`）与 CLINT 抢占式硬件定时中断 |
+| **Phase 6** | `3878c95` | `DualIssueCore.scala`, `DualRegFile.scala`, `apps/ilp_bench`, `exp_superscalar.py` | 非对称 2-Wide 超标量（4R2W 寄存器堆、指令对 RAW/WAW 检查、部分发射滑移缓冲、双提交 DiffTest），突破 **1.625 IPC** |
+| **Phase 7** | `cbf675d` | `MyRvFpgaTop.scala`, `OnChipBram.scala`, `UartTx.scala`, `fpga_sim_main.cpp` | 独立可综合 FPGA SoC：16 KB 双口 BRAM 固件自举 + 8N1 硬件 UART TX + 物理引脚波形采样解码验证 |
 
 ---
 
-## 三、实测微架构实验数据汇总
+## 三、全套实测微架构实验数据
 
 ### 1. 硬件规模演进（Yosys 综合，`enableSimDebug = false`）
 
-| 阶段 | 核心特性 | Yosys 总单元数（Cells） | 主要增量模块 |
+| 阶段 | 配置说明 | Yosys 总单元数（Cells） | 关键模块说明 |
 | :--- | :--- | ---: | :--- |
-| Phase 0 | 骨架（仅 PC 自增） | 110 | `MyRvCore` (110) |
-| Phase 1 | RV32I 单周期基线 | 8,373 | `RegFile` (5,260), `Alu` (1,520), `Decoder` (403) |
-| Phase 2a | 5 级流水线 + 前递/冒险检测 | 9,339 | 流水线寄存器 (+789), `HazardUnit` (91) |
-| Phase 2b | + RV32M 多周期乘除 + Zicsr PMU | 23,601 | `MulDivUnit` (10,901), `CsrFile` (3,046) |
-| Phase 3a | + BPU (`GShare + RAS`, 64 BTB / 128 PHT) | 39,591 | `Bpu` (15,727) |
-| Phase 3b | + 1KB 2-Way I-Cache + 1KB 2-Way D-Cache | 49,585 | `ICache` (1,986 + SRAM), `DCache` (5,898 + SRAM) |
+| Phase 0 | 最小骨架 | 110 | 仅 PC 自增 |
+| Phase 1 | RV32I 单周期 | 8,373 | `RegFile` (5,260), `Alu` (1,520) |
+| Phase 2a | 5 级顺序流水线 | 9,339 | +流水线寄存器, `HazardUnit` (91) |
+| Phase 2b | + RV32M + Zicsr PMU | 23,601 | `MulDivUnit` (10,901), `CsrFile` (3,046) |
+| Phase 3a | + BPU (`GShareRas`, 128 PHT) | 39,591 | `Bpu` (15,727) |
+| Phase 3b | + 1KB 2-Way I$/D$ (`SyncReadMem`) | 49,585 | `ICache` (1,986+SRAM), `DCache` (5,898+SRAM) |
+| Phase 4 | + `Tournament` (512 PHT) + `MulPipe` | 68,855 | `Bpu` (34,927), `MulPipe` (9,261), `DivUnit` (1,592) |
+| Phase 5 | + M-Mode Traps + `Clint` | 70,873 | `Clint` (1,173), `CsrFile` (3,892) |
+| Phase 6 | **2-Wide 超标量** (`DualIssueCore` + 2-Way Cache) | 82,090 | 相比 1-Wide 仅增 **+15.8%**（`DualRegFile` 11,887） |
+| Phase 7 | **独立 FPGA SoC** (`MyRvFpgaTop`, 2-Wide + BHT2 + 16KB BRAM + 8N1 UART) | **67,824** | `OnChipBram` (287+BRAM), `UartTx` (239+FIFO) |
 
-### 2. Phase 3a 分支预测器对比实验（`make exp-bp`，`apps/bench`，理想 0 周期内存）
+### 2. 分支预测与流水化乘法器调优（Phase 3a → Phase 4，`apps/bench`，理想内存）
 
-| 分支预测器 | 周期数 (Cycles) | 指令数 | IPC | 误预测次数 | 预测准确率 | 加速比 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `AlwaysNotTaken` (`--bp none`) | 38,732 | 27,074 | 0.698 | 3,180 | 24.3% | 1.00× |
-| `BTB + 2-bit BHT` (`--bp bht2`) | **33,758** | 27,074 | **0.801** | **693** | **83.5%** | **1.15×** |
-| `BTB + GShare + RAS` (`--bp gshare`) | 34,072 | 27,070 | 0.794 | 850 | 79.7% | 1.14× |
+| 配置 | 周期数 | 指令数 | IPC | 误预测次数 | 准确率 | MDU 停顿 | 加速比 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Phase 3a `AlwaysNotTaken`（阻塞乘法） | 38,732 | 27,074 | 0.698 | 3,180 | 24.3% | 5,100 | 1.00× |
+| Phase 4 `AlwaysNotTaken` + `MulPipe` | 36,812 | 27,070 | 0.735 | 3,180 | 24.3% | **1,452** | 1.05× |
+| Phase 4 `BTB + 2-bit BHT` + `MulPipe` | 31,838 | 27,070 | 0.850 | 693 | 83.5% | 1,452 | 1.22× |
+| Phase 4 `Spec-GShare + RAS` + `MulPipe` | 32,192 | 27,070 | 0.840 | 870 | 79.3% | 1,452 | 1.20× |
+| Phase 4 `Tournament + RAS` + `MulPipe` | **31,828** | 27,070 | **0.850** | **688** | **83.6%** | **1,452** | **1.22×** |
 
-> **微架构洞察**：为什么 128 项 PHT 下简单的 `2-bit BHT` 略胜 `GShare`？
-> 在较小的 PHT（128 项）下，`GShare` 用 7 位全局历史异或 PC 会把同一个紧循环分支分散到多个 PHT 表项中，增加了冷启动预热（warmup）与冲突别名（aliasing）；同时 GHR 在 EX 级延迟更新。你可以试着把 `CoreConfig.phtEntries` 调大到 `512` 或 `1024`，并改成 IF 级推测更新 GHR，再跑一次 `make exp-bp` 观察曲线反转！
+### 3. 缓存层次与相联度实验（Phase 3b，`make exp-cache`，主存延迟 `mem_latency = 10`）
 
-### 3. Phase 3b 缓存层次与相联度实验（`make exp-cache`，`--bp bht2`，主存延迟 `mem_latency = 10`）
+| 基准测试 | No Cache | 1 KB Direct-Mapped | 1 KB 2-Way LRU |
+| :--- | :--- | :--- | :--- |
+| **综合基准 `apps/bench`** | 300,974 cyc (IPC 0.089, 1.00×) | 69,119 cyc (IPC 0.391, **4.35×**, D$ Miss 339) | **66,584 cyc** (IPC **0.406**, **4.52×**, D$ Miss **286**) |
+| **1 KB 冲突微基准 `apps/cache_bench`** | 59,331 cyc (IPC 0.086, 1.00×) | 144,363 cyc (IPC 0.035, **0.41×**, D$ Miss **2,048**) | **8,469 cyc** (IPC **0.608**, **7.01×**, D$ Miss **0**) |
 
-#### (A) 综合基准测试（12×12 矩阵乘 + 递归快排 + CRC32/除法）
+### 4. 单发射标量 vs 2-Wide 超标量对比（Phase 6，`make exp-superscalar`）
 
-| 缓存配置 | 周期数 (Cycles) | IPC | I$ Miss | D$ Miss | 加速比 |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| No Cache (`--cache none`) | 300,974 | 0.089 | 0 | 0 | 1.00× |
-| 1 KB Direct-Mapped (`--cache dm`) | 69,119 | 0.391 | 69 | 339 | 4.35× |
-| 1 KB 2-Way LRU (`--cache 2way`) | **66,584** | **0.406** | 69 | **286** | **4.52×** |
+| 基准测试 & 存储配置 | 1-Wide Scalar | 2-Wide Superscalar | 提升与洞察 |
+| :--- | :--- | :--- | :--- |
+| **`ilp_bench`（4 路独立 ALU，无缓存）** | 10,423 cyc / **0.999 IPC** | **6,408 cyc / 1.625 IPC** | **1.63×**，突破 1.0 IPC 天花板！ |
+| **`ilp_bench`（1 KB 2-Way Cache @ 10 cyc RAM）** | 10,963 cyc / **0.950 IPC** | **7,345 cyc / 1.418 IPC** | **1.49×**，真实 BRAM 缓存下仍稳定 >1.4 IPC |
+| **`apps/bench`（混合代码，无缓存）** | 31,828 cyc / **0.850 IPC** | **28,142 cyc / 0.961 IPC** | **1.13×**（指令混合度与 RAW 依赖制约） |
+| **`apps/bench`（1 KB 2-Way Cache @ 10 cyc RAM）** | 64,549 cyc / **0.419 IPC** | **64,142 cyc / 0.422 IPC** | **阿姆达尔定律实证**：当 51% 时间卡在 Cache Miss 上，加宽顺序发射收益极小，需扩大缓存或做乱序（OoO/MSHR）！ |
 
-#### (B) 1 KB 步长冲突失效微基准（`apps/cache_bench`，两数组间隔 1024 B 交替读写）
-
-| 缓存配置 | 周期数 (Cycles) | IPC | I$ Miss | D$ Miss | 加速比 |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| No Cache (`--cache none`) | 59,331 | 0.086 | 0 | 0 | 1.00× |
-| 1 KB Direct-Mapped (`--cache dm`) | 144,363 | 0.035 | 6 | **2,048** | **0.41×**（抖动退化！） |
-| 1 KB 2-Way LRU (`--cache 2way`) | **8,469** | **0.608** | 6 | **0** | **7.01×**（较 DM 快 **17.0×**） |
-
-> **微架构洞察**：当两个热数组间隔正好等于 Direct-Mapped 缓存容量（1 KB）时，它们映射到完全相同的 Set，导致每次访存都触发写回 + 4 字行填充（2,048 次冲突缺失），性能甚至比无缓存还慢（0.41×）；同等 1 KB 容量改用 2 路组相联 LRU 后，冲突缺失直接归零，IPC 从 `0.035` 飙升至 `0.608`！
+### 5. Phase 7 独立 FPGA SoC 验证（`make test-fpga` & `make synth-fpga`）
+- **配置**：`MyRvFpgaTop`（2-Wide 超标量 + 2-bit BHT + 1 KB 2-Way I$/D$ + CLINT + 16 KB 双口 BRAM + 8N1 硬件 UART TX）。
+- **物理引脚实测**：纯 Verilator 物理引脚仿真仅观测 `io_uartTx` 1-bit 串行波形与 `io_ledPass`，8N1 接收器成功从单线波形中逐比特采样解码出全部 **109 字节** `hello_c` 完整串口输出，并点亮 `io_ledPass = 1`（耗时 8,948 周期）；50 MHz / 115200 波特率配置通过 Yosys 综合（67,824 单元，BRAM/FIFO 均干净推断）。
 
 ---
 
-## 四、后续拓展方向（Phase 4 及进阶实验建议）
+## 四、未来进阶挑战（Phase 8+ 方向）
 
-1. **FPGA 上板（Phase 4）**：
-   - 运行 `make synth CHISEL_ARGS="--bp bht2 --cache 2way"` 生成无仿真钩子的纯可综合 [MyRvSocTop.sv](file:///home/zhao/Workspace/myrv-gemini/generated/synth/MyRvSocTop.sv)。
-   - 在 FPGA 顶层模块中实例化 `MyRvSocTop`，将 `imem` / `dmem` 接到板载双口 BRAM（预装 `bench.bin`）和硬件 UART TX 控制器，即可在真实开发板串口看到同样的 PMU 报告。
-2. **微架构课后练手题**：
-   - **实验 A（BPU 调优）**：在 `Bpu.scala` 中实现 IF 级推测 GHR 更新 + 误预测恢复，对比 128/512/1024 项 PHT 的准确率变化。
-   - **实验 B（乘法器流水化）**：将 `MulDivUnit` 的乘法与除法拆分，允许 `MUL` 与后续无依赖指令并行。
-   - **实验 C（双发射 / 乱序执行）**：在现有 `MyRvCore` 之上尝试 2-wide In-Order 超标量，或引入 Scoreboard / Tomasulo + ROB。
+如果你学完 Phase 0 → Phase 7 后还想继续冲击更高难度的体系结构实验，这里有 3 条最经典的进阶路线：
+1. **Phase 8a — 乱序执行后端（Tomasulo / Scoreboard + ROB + Rename）**：突破顺序超标量遇到 Cache Miss / Load-Use 时的全局停顿，配合非阻塞 D-Cache（MSHR）把 `apps/bench` 在 10 周期主存下的 IPC 推向新高。
+2. **Phase 8b — 真实 FPGA 开发板烧录**：给 `generated/fpga_synth/MyRvFpgaTop.sv` 配一份对应板卡（Artix-7 / ECP5 / Tang Primer）的引脚约束文件（`.xdc` / `.lpf` / `.cst`），直接综合生成 bitstream 烧录，用串口助手 `minicom` / `picocom` 看真实板子跑出 PMU 报告。
+3. **Phase 8c — 升级 RV64IMAC + Sv39 MMU + S/U 特权级**：加入压缩指令 C 扩展、原子操作 A 扩展、TLB 与页表遍历器，最终尝试启动 FreeRTOS 或精简 Linux！
