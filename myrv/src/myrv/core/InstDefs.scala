@@ -58,6 +58,7 @@ class CtrlSignals extends Bundle {
   val memWidth = MemWidth()
   val memUnsig = Bool()
   val brType   = BrType()
+  val isFence  = Bool()
 }
 
 /**

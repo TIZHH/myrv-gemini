@@ -115,4 +115,5 @@ class Decoder extends Module {
   io.ctrl.memWidth := MemWidth.safe(decoded(12).asUInt)._1
   io.ctrl.memUnsig := decoded(13).asTypeOf(Bool())
   io.ctrl.brType   := BrType.safe(decoded(14).asUInt)._1
+  io.ctrl.isFence  := (io.inst(6, 0) === "b0001111".U)
 }

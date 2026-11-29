@@ -1,13 +1,14 @@
 package myrv
 
 import circt.stage.ChiselStage
-import myrv.config.{BranchPredictorMode, CoreConfig}
+import myrv.config.{BranchPredictorMode, CacheConfig, CoreConfig}
 import myrv.soc.MyRvSocTop
 
 object EmitVerilog extends App {
   var targetDir      = "generated/sim"
   var enableSimDebug = true
   var bpMode: BranchPredictorMode = BranchPredictorMode.GShareRas
+  var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
 
   var i = 0
   while (i < args.length) {
@@ -31,6 +32,16 @@ object EmitVerilog extends App {
             sys.exit(1)
         }
         i += 2
+      case "--cache" if i + 1 < args.length =>
+        args(i + 1) match {
+          case "none" => cacheCfg = CacheConfig(enabled = false)
+          case "dm"   => cacheCfg = CacheConfig(enabled = true, sets = 64, ways = 1, lineBytes = 16)
+          case "2way" => cacheCfg = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+          case other =>
+            System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way)")
+            sys.exit(1)
+        }
+        i += 2
       case other =>
         System.err.println(s"Unknown argument: $other")
         sys.exit(1)
@@ -39,7 +50,8 @@ object EmitVerilog extends App {
 
   val cfg = CoreConfig(
     enableSimDebug = enableSimDebug,
-    bpMode = bpMode
+    bpMode = bpMode,
+    cache = cacheCfg
   )
 
   println(s"[EmitVerilog] targetDir=$targetDir, cfg=$cfg")

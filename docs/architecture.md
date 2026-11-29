@@ -45,3 +45,13 @@
   - `Bht2Bit`: 64-entry direct-mapped BTB + 128-entry PC-indexed 2-bit saturating counter PHT.
   - `GShareRas`: 64-entry BTB + 128-entry GShare PHT (`PC ^ GHR`) + 8-entry Return Address Stack (RAS) with speculative IF push/pop and exact EX checkpoint recovery.
 - Correct predictions incur **0 penalty cycles**; mispredictions flush IF/ID + ID/EX and redirect to `actualNextPc`.
+
+## Phase 3b: FPGA-Friendly `SyncReadMem` I-Cache & Write-Back D-Cache
+- `ICache.scala` (`myrv/src/myrv/cache/ICache.scala`):
+  - Data and tag arrays use Chisel `SyncReadMem` so FPGA synthesis infers Block RAMs (verified as `$mem_v2` in Yosys).
+  - Supports streaming back-to-back hits (`cpu.reqReady` asserted during `sLookup` hit), delivering **1 instruction/cycle (0 stall)** on I-Cache hits.
+  - Parameterized via `CacheConfig(sets, ways, lineBytes)` (`--cache none|dm|2way`).
+- `DCache.scala` (`myrv/src/myrv/cache/DCache.scala`):
+  - Write-Back + Write-Allocate policy with dirty-bit eviction FSM and LRU replacement (2-way).
+  - Uncached MMIO pass-through for addresses `< 0x8000_0000` (e.g., UART at `0x1000_0000`).
+  - Hardware `FENCE` flush FSM drains all dirty lines back to main memory cleanly before program exit or DMA handoff.

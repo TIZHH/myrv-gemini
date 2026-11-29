@@ -6,18 +6,18 @@ import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.config.CoreConfig
 
 /**
-  * Phase 3a: 5-Stage Pipelined RV32IM Core with Frontend Branch Prediction Unit.
-  *
-  * Additions over Phase 2b:
-  *   - Selectable BPU in IF stage (AlwaysNotTaken / Bht2Bit / GShareRas)
-  *   - Zero-cycle branch/jump penalty on correct predictions
-  *   - Exact misprediction recovery (redirect to actualNextPc + RAS checkpoint restore)
+  * Phase 3b: 5-Stage Pipelined RV32IM Core with BPU, Streaming I-Cache Fetch,
+  * D-Cache FENCE Flush Support, and Full Hardware PMU.
   */
 class MyRvCore(val cfg: CoreConfig) extends Module {
   val io = IO(new Bundle {
-    val imem = new IMemBus
-    val dmem = new DMemBus
-    val dbg  = if (cfg.enableSimDebug) Some(new CommitDebugIO) else None
+    val imem            = new IMemBus
+    val dmem            = new DMemBus
+    val dcacheFlushReq  = Output(Bool())
+    val dcacheFlushDone = Input(Bool())
+    val icacheMiss      = Input(Bool())
+    val dcacheMiss      = Input(Bool())
+    val dbg             = if (cfg.enableSimDebug) Some(new CommitDebugIO) else None
   })
 
   val bpu = Module(new Bpu(cfg))
@@ -31,15 +31,17 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val exMem = RegInit(0.U.asTypeOf(new ExMemReg))
   val memWb = RegInit(0.U.asTypeOf(new MemWbReg))
 
-  // Forward declarations of stall / redirect signals
+  // Forward declarations of stall / redirect / forwarded operand signals
   val memStall      = Wire(Bool())
   val exStall       = Wire(Bool())
   val loadUseHazard = Wire(Bool())
   val exRedirect    = Wire(Bool())
   val exRedirectPc  = Wire(UInt(32.W))
+  val fwdRs1        = Wire(UInt(32.W))
+  val fwdRs2        = Wire(UInt(32.W))
 
   // ============================================================
-  // Stage 1: IF (Instruction Fetch + Branch Prediction)
+  // Stage 1: IF (Instruction Fetch + Streaming 1-Cycle I-Cache Hit + BPU)
   // ============================================================
   val imemPending  = RegInit(false.B)
   val imemDiscard  = RegInit(false.B)
@@ -48,19 +50,24 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
 
   val ifStallBack = memStall || exStall || loadUseHazard
 
-  val imemReqFire = !imemPending && !imemBufValid && !loadUseHazard && !exStall && !exRedirect
-  io.imem.reqValid := imemReqFire
-  io.imem.reqAddr  := pc
+  // Query BPU with current fetch PC
+  val pc4    = pc + 4.U
+  bpu.io.queryPc := pc
+  val predPc = Mux(bpu.io.predTaken, bpu.io.predTarget, pc4)
 
-  val imemSameCycleResp = imemReqFire && io.imem.reqReady && io.imem.respValid
+  // Normal request (from idle) OR streaming back-to-back request on 1-cycle I-Cache hit
+  val imemNormalReq = !imemPending && !imemBufValid && !loadUseHazard && !exStall && !exRedirect
+  val imemStreamReq = imemPending && io.imem.respValid && !imemDiscard && !ifStallBack && !exRedirect
+
+  io.imem.reqValid := imemNormalReq || imemStreamReq
+  io.imem.reqAddr  := Mux(imemStreamReq, predPc, pc)
+
+  val imemSameCycleResp = imemNormalReq && io.imem.reqReady && io.imem.respValid
   val imemLateResp      = imemPending && io.imem.respValid && !imemDiscard
   val ifInstValid       = imemBufValid || imemSameCycleResp || imemLateResp
   val ifInstData        = Mux(imemBufValid, imemBufData, io.imem.respData)
 
   val ifAdvance = ifInstValid && !ifStallBack && !exRedirect
-
-  // Query BPU with current fetch PC
-  bpu.io.queryPc   := pc
   bpu.io.queryFire := ifAdvance
 
   when(exRedirect) {
@@ -72,25 +79,26 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
       imemDiscard := false.B
     }
   }.otherwise {
-    when(imemReqFire && io.imem.reqReady && !io.imem.respValid) {
+    when(imemNormalReq && io.imem.reqReady && !io.imem.respValid) {
       imemPending := true.B
     }
     when(imemPending && io.imem.respValid) {
-      imemPending := false.B
       when(imemDiscard) {
+        imemPending := false.B
         imemDiscard := false.B
       }.elsewhen(ifStallBack) {
+        imemPending  := false.B
         imemBufValid := true.B
         imemBufData  := io.imem.respData
+      }.otherwise {
+        // Stay pending if the streaming next-PC request was accepted immediately
+        imemPending := imemStreamReq && io.imem.reqReady
       }
     }
     when(imemBufValid && !ifStallBack) {
       imemBufValid := false.B
     }
   }
-
-  val pc4    = pc + 4.U
-  val predPc = Mux(bpu.io.predTaken, bpu.io.predTarget, pc4)
 
   when(exRedirect && !memStall && !exStall) {
     pc         := exRedirectPc
@@ -138,7 +146,13 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val idUsesRs1 = (idCtrl.op1Sel === Op1Sel.RS1) || idIsCondBranch || (idCtrl.brType === BrType.JALR)
   val idUsesRs2 = (idCtrl.op2Sel === Op2Sel.RS2) || idCtrl.memWrite || idIsCondBranch
 
-  when(!memStall && !exStall) {
+  when(memStall || exStall) {
+    // Capture any WB-stage (or MEM-stage) forwarded value before MEM/WB drains during a stall!
+    when(idEx.valid) {
+      idEx.rs1Data := fwdRs1
+      idEx.rs2Data := fwdRs2
+    }
+  }.otherwise {
     when(exRedirect || loadUseHazard || !ifId.valid) {
       idEx.valid := false.B
     }.otherwise {
@@ -187,13 +201,13 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val memForwardData = Mux(exMem.ctrl.wbSrc === WbSrc.PC4, exMem.pc4, exMem.aluOut)
   val wbForwardData  = memWb.wbData
 
-  val fwdRs1 = MuxLookup(hazard.io.fwdA, idEx.rs1Data)(
+  fwdRs1 := MuxLookup(hazard.io.fwdA, idEx.rs1Data)(
     Seq(
       FwdSel.FROM_MEM -> memForwardData,
       FwdSel.FROM_WB  -> wbForwardData
     )
   )
-  val fwdRs2 = MuxLookup(hazard.io.fwdB, idEx.rs2Data)(
+  fwdRs2 := MuxLookup(hazard.io.fwdB, idEx.rs2Data)(
     Seq(
       FwdSel.FROM_MEM -> memForwardData,
       FwdSel.FROM_WB  -> wbForwardData
@@ -262,7 +276,6 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   exRedirect   := exMispredict && !memStall && !exStall
   exRedirectPc := actualNextPc
 
-  // Train BPU from EX stage
   bpu.io.updValid    := exIsBranch && !memStall && !exStall
   bpu.io.updPc       := idEx.pc
   bpu.io.updPc4      := idEx.pc4
@@ -278,15 +291,15 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
 
   val exResult = Mux(exIsMdu, mdu.io.respData, Mux(exIsCsr, csrFile.io.rdata, alu.io.out))
 
-  // Connect PMU events
+  // Connect PMU events (including I-Cache / D-Cache miss counters)
   csrFile.io.pmu.instRetire    := memWb.valid
   csrFile.io.pmu.branchExec    := exIsBranch && !memStall && !exStall
   csrFile.io.pmu.branchMispred := exRedirect
   csrFile.io.pmu.loadUseStall  := loadUseHazard && !memStall && !exStall && !exRedirect
   csrFile.io.pmu.mduStall      := exStall && !memStall
   csrFile.io.pmu.memStall      := memStall || (!ifInstValid && !ifStallBack && !exRedirect)
-  csrFile.io.pmu.icacheMiss    := false.B
-  csrFile.io.pmu.dcacheMiss    := false.B
+  csrFile.io.pmu.icacheMiss    := io.icacheMiss
+  csrFile.io.pmu.dcacheMiss    := io.dcacheMiss
 
   // EX/MEM register update
   when(!memStall) {
@@ -305,7 +318,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   }
 
   // ============================================================
-  // Stage 4: MEM (Data Memory Access)
+  // Stage 4: MEM (Data Memory Access + FENCE D-Cache Flush)
   // ============================================================
   val lsu = Module(new LsuAligner)
   lsu.io.addrOffset := exMem.aluOut(1, 0)
@@ -315,6 +328,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   lsu.io.busRdata   := io.dmem.respRdata
 
   val memNeedAccess = exMem.valid && (exMem.ctrl.memRead || exMem.ctrl.memWrite)
+  val memIsFence    = exMem.valid && exMem.ctrl.isFence
   val dmemPending   = RegInit(false.B)
 
   io.dmem.reqValid := memNeedAccess && !dmemPending
@@ -323,13 +337,15 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   io.dmem.reqWdata := lsu.io.busWdata
   io.dmem.reqWmask := Mux(exMem.ctrl.memWrite, lsu.io.busWmask, 0.U)
 
+  io.dcacheFlushReq := memIsFence
+
   when(io.dmem.reqValid && io.dmem.reqReady && !io.dmem.respValid) {
     dmemPending := true.B
   }.elsewhen(dmemPending && io.dmem.respValid) {
     dmemPending := false.B
   }
 
-  memStall := memNeedAccess && !io.dmem.respValid
+  memStall := (memNeedAccess && !io.dmem.respValid) || (memIsFence && !io.dcacheFlushDone)
 
   val memWbData = MuxLookup(exMem.ctrl.wbSrc, exMem.aluOut)(
     Seq(

@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i exp-bp clean
+.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i exp-bp exp-cache clean
 
 all: sim
 
@@ -62,6 +62,9 @@ test: sim
 
 exp-bp:
 	python3 scripts/exp_bp.py
+
+exp-cache:
+	python3 scripts/exp_cache.py
 
 clean:
 	rm -rf $(BUILD_DIR) generated $(SW_BUILD_DIR)

@@ -8,12 +8,21 @@ object BranchPredictorMode {
 }
 
 /**
+  * Parameterized Cache configuration (FPGA SyncReadMem / BRAM-friendly).
+  *   - Direct-Mapped 1 KB : CacheConfig(enabled = true, sets = 64, ways = 1, lineBytes = 16)
+  *   - 2-Way LRU 1 KB     : CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+  */
+case class CacheConfig(
+  enabled: Boolean = true,
+  sets: Int = 32,
+  ways: Int = 2,
+  lineBytes: Int = 16
+) {
+  def totalBytes: Int = sets * ways * lineBytes
+}
+
+/**
   * Top-level configuration for the MyRV RV32IM processor.
-  *
-  * Keeping architecture parameters in a single case class allows generating:
-  *   - Simulation builds (enableSimDebug = true, commit trace enabled for Spike DiffTest)
-  *   - Synthesizable / FPGA builds (enableSimDebug = false, zero simulation-only overhead)
-  *   - Microarchitecture sweeps (branch predictor mode, table sizes, etc.)
   */
 case class CoreConfig(
   resetPC: BigInt = BigInt("80000000", 16),
@@ -21,5 +30,6 @@ case class CoreConfig(
   bpMode: BranchPredictorMode = BranchPredictorMode.GShareRas,
   btbEntries: Int = 64,
   phtEntries: Int = 128,
-  rasEntries: Int = 8
+  rasEntries: Int = 8,
+  cache: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
 )

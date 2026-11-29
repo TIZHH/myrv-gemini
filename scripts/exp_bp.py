@@ -36,9 +36,9 @@ def parse_pmu(output: str) -> dict[str, str]:
 
 def main():
     configs = [
-        ("AlwaysNotTaken", "--bp none"),
-        ("BTB + 2-bit BHT", "--bp bht2"),
-        ("BTB + GShare + RAS", "--bp gshare"),
+        ("AlwaysNotTaken", "--bp none --cache none"),
+        ("BTB + 2-bit BHT", "--bp bht2 --cache none"),
+        ("BTB + GShare + RAS", "--bp gshare --cache none"),
     ]
 
     rows = []

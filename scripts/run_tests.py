@@ -166,10 +166,10 @@ def main():
             if d.exists():
                 jobs.append((f"apps/{name}", "c", d, not args.no_difftest, args.show_uart))
     if args.suite in ("bench", "all"):
-        for name in ["bench"]:
+        for name in ["bench", "cache_bench"]:
             d = apps_root / name
             if d.exists():
-                # Benchmark reads hardware mcycle/mhpmcounter CSRs, so verify via self-check + UART
+                # Benchmarks read hardware mcycle/mhpmcounter CSRs, so verify via self-check + UART
                 jobs.append((f"apps/{name}", "c", d, False, True))
 
     if not jobs:

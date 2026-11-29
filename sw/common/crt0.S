@@ -22,6 +22,7 @@ _start:
     ori  a0, a0, 1
     la   t0, tohost
     sw   a0, 0(t0)
+    fence
 3:
     j 3b
 
