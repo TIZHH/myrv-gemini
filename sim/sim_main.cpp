@@ -338,12 +338,11 @@ int main(int argc, char** argv) {
     top->eval();
     dump_wave();
 
-    // If tohost was written in latency==0 mode, allow 2 more cycles only if needed?
-    // Actually in pipelined mode, the store to tohost happens in MEM and commits in WB (1 cycle later).
-    // Let's keep track of halted_countdown so WB commits the tohost store cleanly!
     if (halted) {
-      // Drain 2 extra cycles so the tohost store retires cleanly in WB for DiffTest
+      cycles++; // count the cycle that wrote tohost
+      // Drain 2 extra cycles so the tohost store retires cleanly in WB for pipelined DiffTest
       for (int drain = 0; drain < 2; ++drain) {
+        cycles++;
         top->clock = 0;
         if (cfg.mem_latency == 0) {
           top->io_imem_reqReady  = 1;

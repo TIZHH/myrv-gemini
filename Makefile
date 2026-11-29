@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth smoke clean
+.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i clean
 
 all: sim
 
@@ -51,6 +51,13 @@ smoke: sim
 		--commit-log $(SW_BUILD_DIR)/smoke/commit.log \
 		--trace $(SW_BUILD_DIR)/smoke/smoke.fst
 	@head -n 8 $(SW_BUILD_DIR)/smoke/commit.log
+
+test-rv32i: sim
+	python3 scripts/run_tests.py --suite rv32i --march rv32i --mem-latency $(MEM_LATENCY)
+	python3 scripts/run_tests.py --suite apps  --march rv32i --mem-latency $(MEM_LATENCY) --show-uart
+
+test: sim
+	python3 scripts/run_tests.py --suite all --march rv32im_zicsr --mem-latency $(MEM_LATENCY) --show-uart
 
 clean:
 	rm -rf $(BUILD_DIR) generated $(SW_BUILD_DIR)
