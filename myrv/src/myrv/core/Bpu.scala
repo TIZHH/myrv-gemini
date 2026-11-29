@@ -5,12 +5,13 @@ import chisel3.util._
 import myrv.config.{BranchPredictorMode, CoreConfig}
 
 /**
-  * Parameterized Frontend Branch Prediction Unit (BPU).
+  * Phase 4 Upgraded Branch Prediction Unit (BPU).
   *
-  * Supports 3 selectable microarchitectures via CoreConfig.bpMode:
-  *   - AlwaysNotTaken : Baseline (predicts PC + 4 always, zero predictor hardware)
+  * Supports 4 selectable microarchitectures via CoreConfig.bpMode:
+  *   - AlwaysNotTaken : Baseline (predicts PC + 4 always)
   *   - Bht2Bit        : Direct-mapped BTB + PC-indexed 2-bit saturating counter PHT
-  *   - GShareRas      : Direct-mapped BTB + GShare (PC ^ GHR) 2-bit PHT + Return Address Stack
+  *   - GShareRas      : BTB + Speculative-GHR GShare PHT (PC ^ specGHR) + 8-entry RAS
+  *   - Tournament     : BTB + Choice PHT selecting between Local 2-bit BHT & Speculative GShare + RAS
   */
 class Bpu(val cfg: CoreConfig) extends Module {
   require(isPow2(cfg.btbEntries), "btbEntries must be a power of 2")
@@ -24,36 +25,47 @@ class Bpu(val cfg: CoreConfig) extends Module {
 
   val io = IO(new Bundle {
     // IF-stage combinational query
-    val queryPc    = Input(UInt(32.W))
-    val queryFire  = Input(Bool())
-    val predTaken  = Output(Bool())
-    val predTarget = Output(UInt(32.W))
-    val predPhtIdx = Output(UInt(phtBits.W))
-    val predRasSp  = Output(UInt(rasBits.W))
+    val queryPc         = Input(UInt(32.W))
+    val queryFire       = Input(Bool())
+    val predTaken       = Output(Bool())
+    val predTarget      = Output(UInt(32.W))
+    val predPhtIdx      = Output(UInt(phtBits.W))
+    val predGhr         = Output(UInt(phtBits.W))
+    val predLocalTaken  = Output(Bool())
+    val predGshareTaken = Output(Bool())
+    val predRasSp       = Output(UInt(rasBits.W))
 
     // EX-stage resolution & training
-    val updValid    = Input(Bool())
-    val updPc       = Input(UInt(32.W))
-    val updPc4      = Input(UInt(32.W))
-    val updIsCond   = Input(Bool())
-    val updIsUncond = Input(Bool())
-    val updIsCall   = Input(Bool())
-    val updIsRet    = Input(Bool())
-    val updTaken    = Input(Bool())
-    val updTarget   = Input(UInt(32.W))
-    val updPhtIdx   = Input(UInt(phtBits.W))
-    val updMispred  = Input(Bool())
-    val updRasSp    = Input(UInt(rasBits.W))
+    val updValid        = Input(Bool())
+    val updPc           = Input(UInt(32.W))
+    val updPc4          = Input(UInt(32.W))
+    val updIsCond       = Input(Bool())
+    val updIsUncond     = Input(Bool())
+    val updIsCall       = Input(Bool())
+    val updIsRet        = Input(Bool())
+    val updTaken        = Input(Bool())
+    val updTarget       = Input(UInt(32.W))
+    val updPhtIdx       = Input(UInt(phtBits.W))
+    val updGhr          = Input(UInt(phtBits.W))
+    val updLocalTaken   = Input(Bool())
+    val updGshareTaken  = Input(Bool())
+    val updMispred      = Input(Bool())
+    val updRasSp        = Input(UInt(rasBits.W))
   })
 
   if (cfg.bpMode == BranchPredictorMode.AlwaysNotTaken) {
-    io.predTaken  := false.B
-    io.predTarget := io.queryPc + 4.U
-    io.predPhtIdx := 0.U
-    io.predRasSp  := 0.U
+    io.predTaken       := false.B
+    io.predTarget      := io.queryPc + 4.U
+    io.predPhtIdx      := 0.U
+    io.predGhr         := 0.U
+    io.predLocalTaken  := false.B
+    io.predGshareTaken := false.B
+    io.predRasSp       := 0.U
   } else {
-    val useGShare = (cfg.bpMode == BranchPredictorMode.GShareRas)
-    val useRas    = (cfg.bpMode == BranchPredictorMode.GShareRas)
+    val useGShare     = (cfg.bpMode == BranchPredictorMode.GShareRas) || (cfg.bpMode == BranchPredictorMode.Tournament)
+    val useLocal      = (cfg.bpMode == BranchPredictorMode.Bht2Bit) || (cfg.bpMode == BranchPredictorMode.Tournament)
+    val useTournament = (cfg.bpMode == BranchPredictorMode.Tournament)
+    val useRas        = (cfg.bpMode == BranchPredictorMode.GShareRas) || (cfg.bpMode == BranchPredictorMode.Tournament)
 
     class BtbEntry extends Bundle {
       val valid    = Bool()
@@ -64,18 +76,24 @@ class Bpu(val cfg: CoreConfig) extends Module {
       val isRet    = Bool()
     }
 
-    // Branch Target Buffer (direct-mapped)
+    // Branch Target Buffer
     val btb = RegInit(VecInit(Seq.fill(cfg.btbEntries)(0.U.asTypeOf(new BtbEntry))))
 
-    // Pattern History Table (2-bit saturating counters, initialized to Weakly Not-Taken = 1)
-    val pht = RegInit(VecInit(Seq.fill(cfg.phtEntries)(1.U(2.W))))
+    // Local 2-bit PHT, GShare 2-bit PHT, and Tournament Choice PHT
+    val localPht  = if (useLocal) Some(RegInit(VecInit(Seq.fill(cfg.phtEntries)(1.U(2.W))))) else None
+    val gsharePht = if (useGShare) Some(RegInit(VecInit(Seq.fill(cfg.phtEntries)(1.U(2.W))))) else None
+    // Choice initialized to 1 (weakly prefer Local while GShare warms up!)
+    val choicePht = if (useTournament) Some(RegInit(VecInit(Seq.fill(cfg.phtEntries)(1.U(2.W))))) else None
 
-    // Global History Register (for GShare)
-    val ghr = RegInit(0.U(phtBits.W))
+    // Speculative Global History Register (updated in IF, exact recovery on EX mispredict)
+    val specGhr = RegInit(0.U(phtBits.W))
 
-    // Return Address Stack (for GShareRas)
+    // Return Address Stack
     val rasStack = RegInit(VecInit(Seq.fill(cfg.rasEntries)(0.U(32.W))))
     val rasSp    = RegInit(0.U(rasBits.W))
+
+    def satUpdate(cnt: UInt, inc: Bool): UInt =
+      Mux(inc, Mux(cnt === 3.U, 3.U, cnt + 1.U), Mux(cnt === 0.U, 0.U, cnt - 1.U))
 
     // ----------------
     // IF Query
@@ -85,25 +103,39 @@ class Bpu(val cfg: CoreConfig) extends Module {
     val qEntry  = btb(qBtbIdx)
     val btbHit  = qEntry.valid && (qEntry.tag === qBtbTag)
 
-    val qPcPhtBits = io.queryPc(phtBits + 1, 2)
-    val qPhtIdx    = if (useGShare) (qPcPhtBits ^ ghr) else qPcPhtBits
-    val phtTaken   = pht(qPhtIdx)(1) // MSB of 2-bit counter
+    val qLocalIdx  = io.queryPc(phtBits + 1, 2)
+    val qGshareIdx = qLocalIdx ^ specGhr
+
+    val localTaken  = localPht.map(t => t(qLocalIdx)(1)).getOrElse(false.B)
+    val gshareTaken = gsharePht.map(t => t(qGshareIdx)(1)).getOrElse(false.B)
+    val useGsChoice = choicePht.map(t => t(qLocalIdx)(1)).getOrElse(false.B)
+
+    val condPredTaken = if (useTournament) {
+      Mux(useGsChoice, gshareTaken, localTaken)
+    } else if (useGShare) {
+      gshareTaken
+    } else {
+      localTaken
+    }
 
     val rasTop = rasStack(rasSp - 1.U)
 
-    io.predTaken  := btbHit && (qEntry.isUncond || phtTaken)
-    io.predTarget := Mux(useRas.B && qEntry.isRet, rasTop, qEntry.target)
-    io.predPhtIdx := qPhtIdx
-    io.predRasSp  := rasSp
+    io.predTaken       := btbHit && (qEntry.isUncond || condPredTaken)
+    io.predTarget      := Mux(useRas.B && qEntry.isRet, rasTop, qEntry.target)
+    io.predPhtIdx      := (if (useGShare) qGshareIdx else qLocalIdx)
+    io.predGhr         := specGhr
+    io.predLocalTaken  := localTaken
+    io.predGshareTaken := gshareTaken
+    io.predRasSp       := rasSp
 
     // ----------------
-    // EX Training & RAS Checkpoint Recovery
+    // EX Training & Speculative GHR / RAS Checkpoint Recovery
     // ----------------
-    val uBtbIdx = io.updPc(btbBits + 1, 2)
-    val uBtbTag = io.updPc(31, btbBits + 2)
+    val uBtbIdx   = io.updPc(btbBits + 1, 2)
+    val uBtbTag   = io.updPc(31, btbBits + 2)
+    val uLocalIdx = io.updPc(phtBits + 1, 2)
 
     when(io.updValid) {
-      // Allocate/update BTB on taken branch or jump
       when(io.updTaken) {
         val nextEntry = Wire(new BtbEntry)
         nextEntry.valid    := true.B
@@ -115,22 +147,37 @@ class Bpu(val cfg: CoreConfig) extends Module {
         btb(uBtbIdx)       := nextEntry
       }
 
-      // Train 2-bit saturating counter and GHR on conditional branches
       when(io.updIsCond) {
-        val oldCnt = pht(io.updPhtIdx)
-        val newCnt = Mux(
-          io.updTaken,
-          Mux(oldCnt === 3.U, 3.U, oldCnt + 1.U),
-          Mux(oldCnt === 0.U, 0.U, oldCnt - 1.U)
-        )
-        pht(io.updPhtIdx) := newCnt
-        if (useGShare) {
-          ghr := Cat(ghr(phtBits - 2, 0), io.updTaken)
+        localPht.foreach { t =>
+          t(uLocalIdx) := satUpdate(t(uLocalIdx), io.updTaken)
+        }
+        gsharePht.foreach { t =>
+          t(io.updPhtIdx) := satUpdate(t(io.updPhtIdx), io.updTaken)
+        }
+        choicePht.foreach { t =>
+          val localRight  = io.updLocalTaken === io.updTaken
+          val gshareRight = io.updGshareTaken === io.updTaken
+          when(localRight =/= gshareRight) {
+            t(uLocalIdx) := satUpdate(t(uLocalIdx), gshareRight)
+          }
         }
       }
     }
 
-    // Speculative RAS push/pop in IF, exact recovery on EX mispredict
+    // Speculative GHR update in IF, exact rollback in EX on misprediction
+    if (useGShare) {
+      when(io.updValid && io.updMispred) {
+        when(io.updIsCond) {
+          specGhr := Cat(io.updGhr(phtBits - 2, 0), io.updTaken)
+        }.otherwise {
+          specGhr := io.updGhr
+        }
+      }.elsewhen(io.queryFire && btbHit && !qEntry.isUncond) {
+        specGhr := Cat(specGhr(phtBits - 2, 0), condPredTaken)
+      }
+    }
+
+    // Speculative RAS push/pop in IF, exact rollback in EX on misprediction
     if (useRas) {
       when(io.updValid && io.updMispred) {
         when(io.updIsCall) {

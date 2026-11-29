@@ -7,7 +7,8 @@ import myrv.soc.MyRvSocTop
 object EmitVerilog extends App {
   var targetDir      = "generated/sim"
   var enableSimDebug = true
-  var bpMode: BranchPredictorMode = BranchPredictorMode.GShareRas
+  var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
+  var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
 
   var i = 0
@@ -24,13 +25,17 @@ object EmitVerilog extends App {
         i += 1
       case "--bp" if i + 1 < args.length =>
         args(i + 1) match {
-          case "none"   => bpMode = BranchPredictorMode.AlwaysNotTaken
-          case "bht2"   => bpMode = BranchPredictorMode.Bht2Bit
-          case "gshare" => bpMode = BranchPredictorMode.GShareRas
+          case "none"       => bpMode = BranchPredictorMode.AlwaysNotTaken
+          case "bht2"       => bpMode = BranchPredictorMode.Bht2Bit
+          case "gshare"     => bpMode = BranchPredictorMode.GShareRas
+          case "tournament" => bpMode = BranchPredictorMode.Tournament
           case other =>
-            System.err.println(s"Unknown --bp mode: $other (expected none|bht2|gshare)")
+            System.err.println(s"Unknown --bp mode: $other (expected none|bht2|gshare|tournament)")
             sys.exit(1)
         }
+        i += 2
+      case "--pht" if i + 1 < args.length =>
+        phtEntries = args(i + 1).toInt
         i += 2
       case "--cache" if i + 1 < args.length =>
         args(i + 1) match {
@@ -51,6 +56,7 @@ object EmitVerilog extends App {
   val cfg = CoreConfig(
     enableSimDebug = enableSimDebug,
     bpMode = bpMode,
+    phtEntries = phtEntries,
     cache = cacheCfg
   )
 

@@ -55,3 +55,11 @@
   - Write-Back + Write-Allocate policy with dirty-bit eviction FSM and LRU replacement (2-way).
   - Uncached MMIO pass-through for addresses `< 0x8000_0000` (e.g., UART at `0x1000_0000`).
   - Hardware `FENCE` flush FSM drains all dirty lines back to main memory cleanly before program exit or DMA handoff.
+
+## Phase 4: Microarchitecture Tuning (Tournament BPU & 2-Stage Pipelined Multiplier)
+- `Bpu.scala` upgraded with:
+  - **Speculative GHR** updated in IF on conditional predictions and checkpoint-restored in EX on mispredictions.
+  - **Tournament Predictor** (`--bp tournament`): 2-bit Choice PHT dynamically selecting between Local 2-bit BHT and Speculative GShare, plus 8-entry RAS.
+- `MulPipe` + `DivUnit` (`MulDivUnit.scala`):
+  - `MUL/MULH/MULHSU/MULHU` pipelined across `EX -> MEM` (zero `exStall`, FPGA DSP-friendly registered inputs; 1-cycle Mul-Use stall only if immediately dependent).
+  - `DIV/DIVU/REM/REMU` remain in the 32-cycle iterative restoring divider.
