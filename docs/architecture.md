@@ -38,3 +38,10 @@
   - Clean EX-stage backpressure (`exStall`) freezes IF/ID/EX and inserts a bubble into EX/MEM.
 - `CsrFile.scala`:
   - Implements `CSRRW/CSRRS/CSRRC/CSRRWI/CSRRSI/CSRRCI`, 64-bit `mcycle`/`minstret`, and synthesizable microarchitecture PMU counters (`mhpmcounter3..9`).
+
+## Phase 3a: Frontend Branch Prediction Unit (`Bpu.scala`)
+- Parameterized via `CoreConfig.bpMode` (`--bp none|bht2|gshare`):
+  - `AlwaysNotTaken`: Baseline (always predicts `PC + 4`).
+  - `Bht2Bit`: 64-entry direct-mapped BTB + 128-entry PC-indexed 2-bit saturating counter PHT.
+  - `GShareRas`: 64-entry BTB + 128-entry GShare PHT (`PC ^ GHR`) + 8-entry Return Address Stack (RAS) with speculative IF push/pop and exact EX checkpoint recovery.
+- Correct predictions incur **0 penalty cycles**; mispredictions flush IF/ID + ID/EX and redirect to `actualNextPc`.

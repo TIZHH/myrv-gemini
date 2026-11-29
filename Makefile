@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i clean
+.PHONY: all verilog verilog-synth sim synth smoke test test-rv32i exp-bp clean
 
 all: sim
 
@@ -59,6 +59,9 @@ test-rv32i: sim
 
 test: sim
 	python3 scripts/run_tests.py --suite all --march rv32im_zicsr --mem-latency $(MEM_LATENCY) --show-uart
+
+exp-bp:
+	python3 scripts/exp_bp.py
 
 clean:
 	rm -rf $(BUILD_DIR) generated $(SW_BUILD_DIR)

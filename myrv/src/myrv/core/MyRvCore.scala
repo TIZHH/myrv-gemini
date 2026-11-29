@@ -6,11 +6,12 @@ import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.config.CoreConfig
 
 /**
-  * Phase 2b: 5-Stage In-Order Pipelined RV32IM + Zicsr/PMU Core.
+  * Phase 3a: 5-Stage Pipelined RV32IM Core with Frontend Branch Prediction Unit.
   *
-  * Additions over Phase 2a:
-  *   - Multi-cycle RV32M Multiply/Divide Unit (MulDivUnit) with pipeline backpressure (exStall)
-  *   - Zicsr + Synthesizable Hardware PMU counters (mcycle, minstret, mhpmcounter3..9)
+  * Additions over Phase 2b:
+  *   - Selectable BPU in IF stage (AlwaysNotTaken / Bht2Bit / GShareRas)
+  *   - Zero-cycle branch/jump penalty on correct predictions
+  *   - Exact misprediction recovery (redirect to actualNextPc + RAS checkpoint restore)
   */
 class MyRvCore(val cfg: CoreConfig) extends Module {
   val io = IO(new Bundle {
@@ -19,12 +20,14 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     val dbg  = if (cfg.enableSimDebug) Some(new CommitDebugIO) else None
   })
 
+  val bpu = Module(new Bpu(cfg))
+
   // ============================================================
   // Pipeline Registers
   // ============================================================
   val pc    = RegInit(cfg.resetPC.U(32.W))
-  val ifId  = RegInit(0.U.asTypeOf(new IfIdReg))
-  val idEx  = RegInit(0.U.asTypeOf(new IdExReg))
+  val ifId  = RegInit(0.U.asTypeOf(new IfIdReg(bpu.phtBits, bpu.rasBits)))
+  val idEx  = RegInit(0.U.asTypeOf(new IdExReg(bpu.phtBits, bpu.rasBits)))
   val exMem = RegInit(0.U.asTypeOf(new ExMemReg))
   val memWb = RegInit(0.U.asTypeOf(new MemWbReg))
 
@@ -36,7 +39,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val exRedirectPc  = Wire(UInt(32.W))
 
   // ============================================================
-  // Stage 1: IF (Instruction Fetch)
+  // Stage 1: IF (Instruction Fetch + Branch Prediction)
   // ============================================================
   val imemPending  = RegInit(false.B)
   val imemDiscard  = RegInit(false.B)
@@ -45,7 +48,6 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
 
   val ifStallBack = memStall || exStall || loadUseHazard
 
-  // Issue fetch request without combinational dependency on dmem.respValid (better FPGA Fmax)
   val imemReqFire = !imemPending && !imemBufValid && !loadUseHazard && !exStall && !exRedirect
   io.imem.reqValid := imemReqFire
   io.imem.reqAddr  := pc
@@ -54,6 +56,12 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val imemLateResp      = imemPending && io.imem.respValid && !imemDiscard
   val ifInstValid       = imemBufValid || imemSameCycleResp || imemLateResp
   val ifInstData        = Mux(imemBufValid, imemBufData, io.imem.respData)
+
+  val ifAdvance = ifInstValid && !ifStallBack && !exRedirect
+
+  // Query BPU with current fetch PC
+  bpu.io.queryPc   := pc
+  bpu.io.queryFire := ifAdvance
 
   when(exRedirect) {
     imemBufValid := false.B
@@ -81,17 +89,23 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     }
   }
 
-  val pc4 = pc + 4.U
+  val pc4    = pc + 4.U
+  val predPc = Mux(bpu.io.predTaken, bpu.io.predTarget, pc4)
+
   when(exRedirect && !memStall && !exStall) {
     pc         := exRedirectPc
     ifId.valid := false.B
   }.elsewhen(!ifStallBack) {
     when(ifInstValid) {
-      pc         := pc4
-      ifId.valid := true.B
-      ifId.pc    := pc
-      ifId.pc4   := pc4
-      ifId.inst  := ifInstData
+      pc              := predPc
+      ifId.valid      := true.B
+      ifId.pc         := pc
+      ifId.pc4        := pc4
+      ifId.inst       := ifInstData
+      ifId.predTaken  := bpu.io.predTaken
+      ifId.predTarget := bpu.io.predTarget
+      ifId.predPhtIdx := bpu.io.predPhtIdx
+      ifId.predRasSp  := bpu.io.predRasSp
     }.otherwise {
       ifId.valid := false.B
     }
@@ -128,22 +142,26 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     when(exRedirect || loadUseHazard || !ifId.valid) {
       idEx.valid := false.B
     }.otherwise {
-      idEx.valid   := true.B
-      idEx.pc      := ifId.pc
-      idEx.pc4     := ifId.pc4
-      idEx.inst    := ifId.inst
-      idEx.ctrl    := idCtrl
-      idEx.rs1Addr := idRs1Addr
-      idEx.rs2Addr := idRs2Addr
-      idEx.rdAddr  := idRdAddr
-      idEx.rs1Data := regFile.io.rs1Data
-      idEx.rs2Data := regFile.io.rs2Data
-      idEx.imm     := immGen.io.imm
+      idEx.valid      := true.B
+      idEx.pc         := ifId.pc
+      idEx.pc4        := ifId.pc4
+      idEx.inst       := ifId.inst
+      idEx.ctrl       := idCtrl
+      idEx.rs1Addr    := idRs1Addr
+      idEx.rs2Addr    := idRs2Addr
+      idEx.rdAddr     := idRdAddr
+      idEx.rs1Data    := regFile.io.rs1Data
+      idEx.rs2Data    := regFile.io.rs2Data
+      idEx.imm        := immGen.io.imm
+      idEx.predTaken  := ifId.predTaken
+      idEx.predTarget := ifId.predTarget
+      idEx.predPhtIdx := ifId.predPhtIdx
+      idEx.predRasSp  := ifId.predRasSp
     }
   }
 
   // ============================================================
-  // Stage 3: EX (ALU, Multi-Cycle MDU, CSR/PMU & Branch Resolution)
+  // Stage 3: EX (ALU, MDU, CSR/PMU & Branch Verification / Training)
   // ============================================================
   val hazard = Module(new HazardUnit)
   hazard.io.idValid    := ifId.valid
@@ -218,15 +236,45 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   csrFile.io.wdata := Mux(idEx.ctrl.csrImm, Cat(0.U(27.W), idEx.rs1Addr), fwdRs1)
   csrFile.io.wen   := (idEx.ctrl.csrOp === CsrOp.RW) || (idEx.rs1Addr =/= 0.U)
 
+  // Branch resolution & prediction verification
   val brUnit = Module(new BranchUnit)
   brUnit.io.brType := idEx.ctrl.brType
   brUnit.io.rs1    := fwdRs1
   brUnit.io.rs2    := fwdRs2
 
-  val exIsBranch    = idEx.valid && (idEx.ctrl.brType =/= BrType.NONE)
-  val exBranchTaken = idEx.valid && brUnit.io.taken
-  exRedirect   := exBranchTaken && !memStall && !exStall
-  exRedirectPc := Mux(idEx.ctrl.brType === BrType.JALR, Cat(alu.io.out(31, 1), 0.U(1.W)), alu.io.out)
+  val exIsBranch = idEx.valid && (idEx.ctrl.brType =/= BrType.NONE)
+  val exIsUncond = (idEx.ctrl.brType === BrType.JAL) || (idEx.ctrl.brType === BrType.JALR)
+  val exIsCond   = exIsBranch && !exIsUncond
+
+  val rdIsLink  = (idEx.rdAddr === 1.U) || (idEx.rdAddr === 5.U)
+  val rs1IsLink = (idEx.rs1Addr === 1.U) || (idEx.rs1Addr === 5.U)
+  val exIsCall  = exIsUncond && rdIsLink
+  val exIsRet   = (idEx.ctrl.brType === BrType.JALR) && !rdIsLink && rs1IsLink
+
+  val actualTaken  = exIsBranch && brUnit.io.taken
+  val actualTarget = Mux(idEx.ctrl.brType === BrType.JALR, Cat(alu.io.out(31, 1), 0.U(1.W)), alu.io.out)
+  val actualNextPc = Mux(actualTaken, actualTarget, idEx.pc4)
+
+  val targetMismatch = actualTaken && (actualTarget =/= idEx.predTarget)
+  val dirMismatch    = actualTaken =/= idEx.predTaken
+  val exMispredict   = idEx.valid && ((exIsBranch && (dirMismatch || targetMismatch)) || (!exIsBranch && idEx.predTaken))
+
+  exRedirect   := exMispredict && !memStall && !exStall
+  exRedirectPc := actualNextPc
+
+  // Train BPU from EX stage
+  bpu.io.updValid    := exIsBranch && !memStall && !exStall
+  bpu.io.updPc       := idEx.pc
+  bpu.io.updPc4      := idEx.pc4
+  bpu.io.updIsCond   := exIsCond
+  bpu.io.updIsUncond := exIsUncond
+  bpu.io.updIsCall   := exIsCall
+  bpu.io.updIsRet    := exIsRet
+  bpu.io.updTaken    := actualTaken
+  bpu.io.updTarget   := actualTarget
+  bpu.io.updPhtIdx   := idEx.predPhtIdx
+  bpu.io.updMispred  := exMispredict
+  bpu.io.updRasSp    := idEx.predRasSp
 
   val exResult = Mux(exIsMdu, mdu.io.respData, Mux(exIsCsr, csrFile.io.rdata, alu.io.out))
 
