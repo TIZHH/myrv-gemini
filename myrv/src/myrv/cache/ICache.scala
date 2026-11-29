@@ -77,12 +77,16 @@ class ICache(val cfg: CacheConfig) extends Module {
   }
 
   // Defaults
-  io.cpu.reqReady  := (state === State.sIdle) || (state === State.sLookup && lookupHit)
-  io.cpu.respValid := false.B
-  io.cpu.respData  := 0.U
-  io.mem.reqValid  := false.B
-  io.mem.reqAddr   := 0.U
-  io.missPulse     := false.B
+  val hasNextWord  = regWordOff =/= (wordsPerLine - 1).U
+  val nextWordOff  = regWordOff + 1.U
+  io.cpu.reqReady       := (state === State.sIdle) || (state === State.sLookup && lookupHit)
+  io.cpu.respValid      := false.B
+  io.cpu.respData       := 0.U
+  io.cpu.respData1      := 0.U
+  io.cpu.respSlot1Valid := false.B
+  io.mem.reqValid       := false.B
+  io.mem.reqAddr        := 0.U
+  io.missPulse          := false.B
 
   switch(state) {
     is(State.sIdle) {
@@ -94,8 +98,10 @@ class ICache(val cfg: CacheConfig) extends Module {
 
     is(State.sLookup) {
       when(lookupHit) {
-        io.cpu.respValid := true.B
-        io.cpu.respData  := hitWords(regWordOff)
+        io.cpu.respValid      := true.B
+        io.cpu.respData       := hitWords(regWordOff)
+        io.cpu.respData1      := hitWords(nextWordOff)
+        io.cpu.respSlot1Valid := hasNextWord
         if (cfg.ways == 2) {
           lruRegs(regIdx) := !hitWay(0)
         }
@@ -158,9 +164,11 @@ class ICache(val cfg: CacheConfig) extends Module {
             lruRegs(regIdx) := !victimWayReg(0)
           }
 
-          io.cpu.respValid := true.B
-          io.cpu.respData  := finalWords(regWordOff)
-          state            := State.sIdle
+          io.cpu.respValid      := true.B
+          io.cpu.respData       := finalWords(regWordOff)
+          io.cpu.respData1      := finalWords(nextWordOff)
+          io.cpu.respSlot1Valid := hasNextWord
+          state                 := State.sIdle
         }.otherwise {
           refillCnt := refillCnt + 1.U
         }

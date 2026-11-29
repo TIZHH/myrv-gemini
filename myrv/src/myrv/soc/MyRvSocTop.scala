@@ -4,11 +4,12 @@ import chisel3._
 import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.cache.{DCache, ICache}
 import myrv.config.CoreConfig
-import myrv.core.MyRvCore
+import myrv.core.{DualIssueCore, MyRvCore}
 
 /**
-  * Clean SoC top boundary with integrated CLINT timer (0x0200_0000) and
-  * optional SyncReadMem I-Cache & Write-Back D-Cache.
+  * Clean SoC top boundary with integrated CLINT timer (0x0200_0000),
+  * selectable 1-wide scalar (MyRvCore) or 2-wide superscalar (DualIssueCore),
+  * and optional SyncReadMem I-Cache & Write-Back D-Cache.
   */
 class MyRvSocTop(val cfg: CoreConfig) extends Module {
   val io = IO(new Bundle {
@@ -17,36 +18,69 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
     val dbg  = if (cfg.enableSimDebug) Some(new CommitDebugIO) else None
   })
 
-  val core  = Module(new MyRvCore(cfg))
   val clint = Module(new Clint)
-  core.io.timerIrq := clint.io.timerIrq
 
-  // Backing data bus from either DCache or Core directly
+  // Core bus wires unified across 1-wide and 2-wide core implementations
+  val coreImem            = Wire(new IMemBus)
+  val coreDmem            = Wire(new DMemBus)
+  val coreDcacheFlushReq  = Wire(Bool())
+  val coreDcacheFlushDone = Wire(Bool())
+  val coreIcacheMiss      = Wire(Bool())
+  val coreDcacheMiss      = Wire(Bool())
+
+  if (cfg.issueWidth == 2) {
+    val core = Module(new DualIssueCore(cfg))
+    coreImem <> core.io.imem
+    coreDmem <> core.io.dmem
+    coreDcacheFlushReq       := core.io.dcacheFlushReq
+    core.io.dcacheFlushDone  := coreDcacheFlushDone
+    core.io.icacheMiss       := coreIcacheMiss
+    core.io.dcacheMiss       := coreDcacheMiss
+    core.io.timerIrq         := clint.io.timerIrq
+    (io.dbg, core.io.dbg) match {
+      case (Some(out), Some(in)) => out <> in
+      case _                     =>
+    }
+  } else {
+    val core = Module(new MyRvCore(cfg))
+    coreImem <> core.io.imem
+    coreDmem <> core.io.dmem
+    coreDcacheFlushReq       := core.io.dcacheFlushReq
+    core.io.dcacheFlushDone  := coreDcacheFlushDone
+    core.io.icacheMiss       := coreIcacheMiss
+    core.io.dcacheMiss       := coreDcacheMiss
+    core.io.timerIrq         := clint.io.timerIrq
+    (io.dbg, core.io.dbg) match {
+      case (Some(out), Some(in)) => out <> in
+      case _                     =>
+    }
+  }
+
   val backDmem = Wire(new DMemBus)
 
   if (cfg.cache.enabled) {
     val icache = Module(new ICache(cfg.cache))
     val dcache = Module(new DCache(cfg.cache))
 
-    icache.io.cpu           <> core.io.imem
-    io.imem                 <> icache.io.mem
-    dcache.io.cpu           <> core.io.dmem
-    dcache.io.flushReq      := core.io.dcacheFlushReq
-    core.io.dcacheFlushDone := dcache.io.flushDone
-    backDmem                <> dcache.io.mem
+    icache.io.cpu       <> coreImem
+    io.imem             <> icache.io.mem
+    dcache.io.cpu       <> coreDmem
+    dcache.io.flushReq  := coreDcacheFlushReq
+    coreDcacheFlushDone := dcache.io.flushDone
+    backDmem            <> dcache.io.mem
 
-    core.io.icacheMiss := icache.io.missPulse
-    core.io.dcacheMiss := dcache.io.missPulse
+    coreIcacheMiss := icache.io.missPulse
+    coreDcacheMiss := dcache.io.missPulse
   } else {
-    io.imem                 <> core.io.imem
-    backDmem                <> core.io.dmem
-    core.io.dcacheFlushDone := true.B
-    core.io.icacheMiss      := false.B
-    core.io.dcacheMiss      := false.B
+    io.imem             <> coreImem
+    backDmem            <> coreDmem
+    coreDcacheFlushDone := true.B
+    coreIcacheMiss      := false.B
+    coreDcacheMiss      := false.B
   }
 
   // Decode backing DMem bus: 0x0200_xxxx -> on-chip CLINT; everything else -> external io.dmem
-  val isClintAddr = backDmem.reqAddr(31, 16) === "h0200".U
+  val isClintAddr      = backDmem.reqAddr(31, 16) === "h0200".U
   val clintRespPending = RegInit(false.B)
 
   clint.io.bus.reqValid := backDmem.reqValid && isClintAddr
@@ -71,9 +105,4 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
 
   backDmem.respValid := Mux(clintRespPending, clint.io.bus.respValid, io.dmem.respValid)
   backDmem.respRdata := Mux(clintRespPending, clint.io.bus.respRdata, io.dmem.respRdata)
-
-  (io.dbg, core.io.dbg) match {
-    case (Some(out), Some(in)) => out <> in
-    case _                     =>
-  }
 }

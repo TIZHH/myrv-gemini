@@ -68,3 +68,9 @@
 - M-mode CSRs (`CsrFile.scala`): `mstatus`, `mie`, `mtvec`, `mscratch`, `mepc`, `mcause`, `mtval`, `mip`.
 - Precise synchronous exceptions (`ECALL`, `EBREAK`, Illegal Instruction) and `MRET` verified bit-for-bit against Spike (`sw/tests/priv/test_traps.S`).
 - On-chip CLINT timer (`Clint.scala` at `0x0200_0000`, uncached MMIO bypassed by DCache) with `mtime`/`mtimecmp` driving preemptive Machine Timer Interrupts (`mcause = 0x80000007`, verified by `sw/apps/timer_irq`).
+
+## Phase 6: 2-Wide Asymmetric In-Order Superscalar Core (`DualIssueCore.scala`)
+- Selectable via `--width 2` (`CoreConfig.issueWidth = 2`), sharing the exact same `MyRvSocTop`, `ICache` (exposing 2 sequential instructions/cycle from each 128-bit `SyncReadMem` line!), `DCache`, `Clint`, and `Bpu`.
+- `DualRegFile`: 4-read / 2-write register file with slot-1 write priority and WB→ID bypass.
+- Asymmetric issue rules: Pipe 0 handles all RV32IM + Zicsr + Traps + Mem + Branch; Pipe 1 executes an independent pure-ALU instruction in parallel (with partial-issue skid buffer when slot 1 cannot co-issue).
+- Dual-retire `CommitDebugIO` (`dbg0`, `dbg1`) logs both retired instructions per cycle for bit-for-bit Spike DiffTest, breaking **IPC > 1.0** on ILP-rich code!

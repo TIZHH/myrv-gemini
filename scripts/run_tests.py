@@ -171,7 +171,7 @@ def main():
             if d.exists():
                 jobs.append((f"apps/{name}", "c", d, not args.no_difftest, args.show_uart))
     if args.suite in ("bench", "all"):
-        for name in ["bench", "cache_bench"]:
+        for name in ["bench", "cache_bench", "ilp_bench"]:
             d = apps_root / name
             if d.exists():
                 # Benchmarks read hardware mcycle/mhpmcounter CSRs, so verify via self-check + UART

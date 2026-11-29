@@ -427,11 +427,17 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   // Stage 5: WB (Writeback & Simulation Commit Trace)
   // ============================================================
   io.dbg.foreach { d =>
-    d.valid  := memWb.valid
-    d.pc     := memWb.pc
-    d.inst   := memWb.inst
-    d.rdWen  := memWb.rdWen && (memWb.rdAddr =/= 0.U)
-    d.rdAddr := memWb.rdAddr
-    d.rdData := memWb.wbData
+    d.valid   := memWb.valid
+    d.pc      := memWb.pc
+    d.inst    := memWb.inst
+    d.rdWen   := memWb.rdWen && (memWb.rdAddr =/= 0.U)
+    d.rdAddr  := memWb.rdAddr
+    d.rdData  := memWb.wbData
+    d.valid1  := false.B
+    d.pc1     := 0.U
+    d.inst1   := 0.U
+    d.rdWen1  := false.B
+    d.rdAddr1 := 0.U
+    d.rdData1 := 0.U
   }
 }

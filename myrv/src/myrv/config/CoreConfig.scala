@@ -22,13 +22,18 @@ case class CacheConfig(
 
 /**
   * Top-level configuration for the MyRV RV32IM processor.
+  *   - issueWidth = 1 : 5-stage scalar in-order pipeline (MyRvCore)
+  *   - issueWidth = 2 : 5-stage 2-wide asymmetric superscalar pipeline (DualIssueCore)
   */
 case class CoreConfig(
   resetPC: BigInt = BigInt("80000000", 16),
   enableSimDebug: Boolean = true,
+  issueWidth: Int = 1,
   bpMode: BranchPredictorMode = BranchPredictorMode.Tournament,
   btbEntries: Int = 64,
   phtEntries: Int = 512,
   rasEntries: Int = 8,
   cache: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
-)
+) {
+  require(issueWidth == 1 || issueWidth == 2, "issueWidth must be 1 or 2")
+}

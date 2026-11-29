@@ -7,6 +7,7 @@ import myrv.soc.MyRvSocTop
 object EmitVerilog extends App {
   var targetDir      = "generated/sim"
   var enableSimDebug = true
+  var issueWidth     = 1
   var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
   var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
@@ -23,6 +24,9 @@ object EmitVerilog extends App {
       case "--sim" =>
         enableSimDebug = true
         i += 1
+      case "--width" if i + 1 < args.length =>
+        issueWidth = args(i + 1).toInt
+        i += 2
       case "--bp" if i + 1 < args.length =>
         args(i + 1) match {
           case "none"       => bpMode = BranchPredictorMode.AlwaysNotTaken
@@ -55,6 +59,7 @@ object EmitVerilog extends App {
 
   val cfg = CoreConfig(
     enableSimDebug = enableSimDebug,
+    issueWidth = issueWidth,
     bpMode = bpMode,
     phtEntries = phtEntries,
     cache = cacheCfg

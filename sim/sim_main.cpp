@@ -180,12 +180,14 @@ int main(int argc, char** argv) {
   // Initialize inputs
   top->clock = 0;
   top->reset = 1;
-  top->io_imem_reqReady  = 0;
-  top->io_imem_respValid = 0;
-  top->io_imem_respData  = 0;
-  top->io_dmem_reqReady  = 0;
-  top->io_dmem_respValid = 0;
-  top->io_dmem_respRdata = 0;
+  top->io_imem_reqReady       = 0;
+  top->io_imem_respValid      = 0;
+  top->io_imem_respData       = 0;
+  top->io_imem_respData1      = 0;
+  top->io_imem_respSlot1Valid = 0;
+  top->io_dmem_reqReady       = 0;
+  top->io_dmem_respValid      = 0;
+  top->io_dmem_respRdata      = 0;
 
   // Hold reset for 4 cycles
   for (int r = 0; r < 4; ++r) {
@@ -202,61 +204,19 @@ int main(int argc, char** argv) {
   PendingBusOp dmem_op;
 
   // Registered responses for latency >= 1 mode
-  bool     imem_resp_v = false;
-  uint32_t imem_resp_d = 0;
-  bool     dmem_resp_v = false;
-  uint32_t dmem_resp_d = 0;
+  bool     imem_resp_v   = false;
+  uint32_t imem_resp_d   = 0;
+  uint32_t imem_resp_d1  = 0;
+  bool     imem_resp_s1v = false;
+  bool     dmem_resp_v   = false;
+  uint32_t dmem_resp_d   = 0;
 
   bool     halted     = false;
   uint32_t tohost_val = 0;
   uint64_t cycles     = 0;
   uint64_t retired    = 0;
 
-  for (cycles = 0; cycles < cfg.max_cycles && !halted; ++cycles) {
-    top->clock = 0;
-
-    if (cfg.mem_latency == 0) {
-      // Combinational (0-cycle) memory response mode:
-      // 1. Evaluate CPU outputs
-      top->io_imem_reqReady  = 1;
-      top->io_dmem_reqReady  = 1;
-      top->io_imem_respValid = 0;
-      top->io_dmem_respValid = 0;
-      top->eval();
-
-      // Combinational settle (2 passes handles both single-cycle IMEM->DMEM and pipelined DMEM->IMEM)
-      for (int iter = 0; iter < 2; ++iter) {
-        if (top->io_imem_reqValid) {
-          top->io_imem_respValid = 1;
-          top->io_imem_respData  = mem.read_word(top->io_imem_reqAddr);
-        } else {
-          top->io_imem_respValid = 0;
-          top->io_imem_respData  = 0;
-        }
-        if (top->io_dmem_reqValid) {
-          top->io_dmem_respValid = 1;
-          top->io_dmem_respRdata = top->io_dmem_reqWrite ? 0u : mem.read_word(top->io_dmem_reqAddr);
-        } else {
-          top->io_dmem_respValid = 0;
-          top->io_dmem_respRdata = 0;
-        }
-        top->eval();
-      }
-    } else {
-      // Registered multi-cycle memory latency mode (latency >= 1)
-      top->io_imem_reqReady  = !imem_op.active;
-      top->io_imem_respValid = imem_resp_v;
-      top->io_imem_respData  = imem_resp_d;
-
-      top->io_dmem_reqReady  = !dmem_op.active;
-      top->io_dmem_respValid = dmem_resp_v;
-      top->io_dmem_respRdata = dmem_resp_d;
-      top->eval();
-    }
-
-    dump_wave();
-
-    // Sample commit debug trace right before posedge clock
+  auto record_commits = [&]() {
     if (top->io_dbg_valid) {
       retired++;
       if (commit_fp) {
@@ -271,6 +231,74 @@ int main(int argc, char** argv) {
         }
       }
     }
+    if (top->io_dbg_valid1) {
+      retired++;
+      if (commit_fp) {
+        if (top->io_dbg_rdWen1 && top->io_dbg_rdAddr1 != 0) {
+          std::fprintf(commit_fp, "0x%08x 0x%08x x%u 0x%08x\n",
+                       top->io_dbg_pc1, top->io_dbg_inst1,
+                       static_cast<unsigned>(top->io_dbg_rdAddr1),
+                       top->io_dbg_rdData1);
+        } else {
+          std::fprintf(commit_fp, "0x%08x 0x%08x\n",
+                       top->io_dbg_pc1, top->io_dbg_inst1);
+        }
+      }
+    }
+  };
+
+  for (cycles = 0; cycles < cfg.max_cycles && !halted; ++cycles) {
+    top->clock = 0;
+
+    if (cfg.mem_latency == 0) {
+      // Combinational (0-cycle) memory response mode:
+      top->io_imem_reqReady       = 1;
+      top->io_dmem_reqReady       = 1;
+      top->io_imem_respValid      = 0;
+      top->io_imem_respSlot1Valid = 0;
+      top->io_dmem_respValid      = 0;
+      top->eval();
+
+      // Combinational settle (2 passes handles both single-cycle IMEM->DMEM and pipelined DMEM->IMEM)
+      for (int iter = 0; iter < 2; ++iter) {
+        if (top->io_imem_reqValid) {
+          top->io_imem_respValid      = 1;
+          top->io_imem_respData       = mem.read_word(top->io_imem_reqAddr);
+          top->io_imem_respData1      = mem.read_word(top->io_imem_reqAddr + 4u);
+          top->io_imem_respSlot1Valid = 1;
+        } else {
+          top->io_imem_respValid      = 0;
+          top->io_imem_respData       = 0;
+          top->io_imem_respData1      = 0;
+          top->io_imem_respSlot1Valid = 0;
+        }
+        if (top->io_dmem_reqValid) {
+          top->io_dmem_respValid = 1;
+          top->io_dmem_respRdata = top->io_dmem_reqWrite ? 0u : mem.read_word(top->io_dmem_reqAddr);
+        } else {
+          top->io_dmem_respValid = 0;
+          top->io_dmem_respRdata = 0;
+        }
+        top->eval();
+      }
+    } else {
+      // Registered multi-cycle memory latency mode (latency >= 1)
+      top->io_imem_reqReady       = !imem_op.active;
+      top->io_imem_respValid      = imem_resp_v;
+      top->io_imem_respData       = imem_resp_d;
+      top->io_imem_respData1      = imem_resp_d1;
+      top->io_imem_respSlot1Valid = imem_resp_s1v;
+
+      top->io_dmem_reqReady  = !dmem_op.active;
+      top->io_dmem_respValid = dmem_resp_v;
+      top->io_dmem_respRdata = dmem_resp_d;
+      top->eval();
+    }
+
+    dump_wave();
+
+    // Sample commit debug trace right before posedge clock (up to 2 commits/cycle)
+    record_commits();
 
     // Commit memory side effects / advance latency state machines on posedge
     if (cfg.mem_latency == 0) {
@@ -282,9 +310,9 @@ int main(int argc, char** argv) {
         }
       }
     } else {
-      // Clear single-cycle response pulses before computing next cycle's outputs
-      imem_resp_v = false;
-      dmem_resp_v = false;
+      imem_resp_v   = false;
+      imem_resp_s1v = false;
+      dmem_resp_v   = false;
 
       // Accept new IMEM request
       if (!imem_op.active && top->io_imem_reqValid && top->io_imem_reqReady) {
@@ -296,6 +324,8 @@ int main(int argc, char** argv) {
         if (imem_op.wait_cnt <= 1) {
           imem_resp_v    = true;
           imem_resp_d    = mem.read_word(imem_op.addr);
+          imem_resp_d1   = mem.read_word(imem_op.addr + 4u);
+          imem_resp_s1v  = true;
           imem_op.active = false;
         } else {
           imem_op.wait_cnt--;
@@ -360,20 +390,7 @@ int main(int argc, char** argv) {
         }
         top->eval();
         dump_wave();
-        if (top->io_dbg_valid) {
-          retired++;
-          if (commit_fp) {
-            if (top->io_dbg_rdWen && top->io_dbg_rdAddr != 0) {
-              std::fprintf(commit_fp, "0x%08x 0x%08x x%u 0x%08x\n",
-                           top->io_dbg_pc, top->io_dbg_inst,
-                           static_cast<unsigned>(top->io_dbg_rdAddr),
-                           top->io_dbg_rdData);
-            } else {
-              std::fprintf(commit_fp, "0x%08x 0x%08x\n",
-                           top->io_dbg_pc, top->io_dbg_inst);
-            }
-          }
-        }
+        record_commits();
         top->clock = 1;
         top->eval();
         dump_wave();
