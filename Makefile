@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark smoke test test-rv32i exp-bp exp-cache exp-superscalar exp-sb exp-ooo clean
+.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark rtos rtos-interactive smoke test test-rv32i exp-bp exp-cache exp-superscalar exp-sb exp-ooo clean
 
 all: sim
 
@@ -73,6 +73,29 @@ coremark: sim
 	@TOHOST=$$($(RISCV_NM) $(SW_BUILD_DIR)/coremark/coremark.elf | awk '$$3=="tohost"{print "0x"$$1}'); \
 	$(SIM_BIN) --bin $(SW_BUILD_DIR)/coremark/coremark.bin --tohost-addr $$TOHOST \
 		--mem-latency $(MEM_LATENCY) --max-cycles 10000000
+
+rtos: sim
+	@mkdir -p $(SW_BUILD_DIR)/myrv_rtos
+	$(RISCV_GCC) -march=rv32ima_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -T sw/common/link.ld \
+		sw/os/myrv_rtos/trap.S sw/common/runtime.c sw/os/myrv_rtos/main.c \
+		-o $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.bin
+	@TOHOST=$$($(RISCV_NM) $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf | awk '$$3=="tohost"{print "0x"$$1}'); \
+	$(SIM_BIN) --bin $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.bin --tohost-addr $$TOHOST \
+		--mem-latency $(MEM_LATENCY) --max-cycles 2000000 \
+		--uart-input "help\nps\nstats\nquit\n"
+
+rtos-interactive: sim
+	@mkdir -p $(SW_BUILD_DIR)/myrv_rtos
+	$(RISCV_GCC) -march=rv32ima_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -T sw/common/link.ld \
+		sw/os/myrv_rtos/trap.S sw/common/runtime.c sw/os/myrv_rtos/main.c \
+		-o $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.bin
+	@TOHOST=$$($(RISCV_NM) $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.elf | awk '$$3=="tohost"{print "0x"$$1}'); \
+	$(SIM_BIN) --bin $(SW_BUILD_DIR)/myrv_rtos/myrv_rtos.bin --tohost-addr $$TOHOST \
+		--mem-latency $(MEM_LATENCY) --max-cycles 100000000 --interactive
 
 exp-bp:
 	python3 scripts/exp_bp.py

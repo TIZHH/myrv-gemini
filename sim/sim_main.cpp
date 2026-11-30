@@ -6,30 +6,62 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <iostream>
+#include <poll.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 static constexpr uint32_t RAM_BASE   = 0x80000000u;
 static constexpr uint32_t RAM_SIZE   = 16u * 1024u * 1024u; // 16 MB
 static constexpr uint32_t UART_TX    = 0x10000000u;
-static constexpr uint32_t UART_LSR   = 0x10000005u; // NS16550 Line Status Register (TX empty = 0x60)
+static constexpr uint32_t UART_LSR   = 0x10000005u; // NS16550 LSR (bit0=DR, bit5..6=TX empty 0x60)
 
 struct SimConfig {
   std::string bin_path;
   std::string trace_path;
   std::string commit_log_path;
+  std::string uart_input;
   uint32_t tohost_addr = 0;
   uint64_t max_cycles  = 2000000;
   uint32_t mem_latency = 0; // 0 = combinational (same-cycle), >=1 = registered multi-cycle latency
   bool quiet_uart      = false;
+  bool interactive     = false;
 };
 
 struct Memory {
   std::vector<uint8_t> ram;
+  std::deque<uint8_t>  uart_rx;
 
   Memory() : ram(RAM_SIZE, 0) {}
+
+  void push_uart_rx(const std::string& s) {
+    for (size_t i = 0; i < s.size(); ++i) {
+      if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') {
+        uart_rx.push_back('\n');
+        ++i;
+      } else {
+        uart_rx.push_back(static_cast<uint8_t>(s[i]));
+      }
+    }
+  }
+
+  void poll_stdin() {
+    struct pollfd pfd;
+    pfd.fd     = STDIN_FILENO;
+    pfd.events = POLLIN;
+    while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+      uint8_t ch = 0;
+      ssize_t n  = read(STDIN_FILENO, &ch, 1);
+      if (n == 1) {
+        uart_rx.push_back(ch);
+      } else {
+        break;
+      }
+    }
+  }
 
   bool load_bin(const std::string& path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -59,11 +91,22 @@ struct Memory {
              (static_cast<uint32_t>(ram[off + 2]) << 16) |
              (static_cast<uint32_t>(ram[off + 3]) << 24);
     }
+    if (aligned == UART_TX) {
+      // RBR at byte offset 0 (0x10000000): peek oldest RX byte (popped on commit)
+      return uart_rx.empty() ? 0u : static_cast<uint32_t>(uart_rx.front());
+    }
     if (aligned == 0x10000004u) {
-      // LSR at byte offset 1 (0x10000005): Transmitter holding register empty (0x60)
-      return 0x00006000u;
+      // LSR at byte offset 1 (0x10000005): bit 0 = Data Ready, bits 5..6 = TX Empty (0x60)
+      uint32_t lsr = 0x60u | (uart_rx.empty() ? 0x00u : 0x01u);
+      return lsr << 8;
     }
     return 0;
+  }
+
+  void on_read_commit(uint32_t addr) {
+    if ((addr & ~0x3u) == UART_TX && !uart_rx.empty()) {
+      uart_rx.pop_front();
+    }
   }
 
   // Returns true if tohost was written with a non-zero value
@@ -130,6 +173,10 @@ static bool parse_args(int argc, char** argv, SimConfig& cfg) {
       cfg.mem_latency = static_cast<uint32_t>(std::stoul(need_next("--mem-latency"), nullptr, 0));
     } else if (a == "--quiet-uart") {
       cfg.quiet_uart = true;
+    } else if (a == "--uart-input") {
+      cfg.uart_input = need_next("--uart-input");
+    } else if (a == "--interactive") {
+      cfg.interactive = true;
     } else if (a[0] != '-' && cfg.bin_path.empty()) {
       cfg.bin_path = a;
     } else {
@@ -152,6 +199,7 @@ int main(int argc, char** argv) {
 
   Memory mem;
   if (!mem.load_bin(cfg.bin_path)) return 2;
+  if (!cfg.uart_input.empty()) mem.push_uart_rx(cfg.uart_input);
 
   std::FILE* commit_fp = nullptr;
   if (!cfg.commit_log_path.empty()) {
@@ -248,6 +296,9 @@ int main(int argc, char** argv) {
   };
 
   for (cycles = 0; cycles < cfg.max_cycles && !halted; ++cycles) {
+    if (cfg.interactive && ((cycles & 1023u) == 0u)) {
+      mem.poll_stdin();
+    }
     top->clock = 0;
 
     if (cfg.mem_latency == 0) {
@@ -302,11 +353,15 @@ int main(int argc, char** argv) {
 
     // Commit memory side effects / advance latency state machines on posedge
     if (cfg.mem_latency == 0) {
-      if (top->io_dmem_reqValid && top->io_dmem_reqWrite) {
-        if (mem.write_word(top->io_dmem_reqAddr, top->io_dmem_reqWdata,
-                           static_cast<uint8_t>(top->io_dmem_reqWmask),
-                           cfg.tohost_addr, cfg.quiet_uart, tohost_val)) {
-          halted = true;
+      if (top->io_dmem_reqValid) {
+        if (top->io_dmem_reqWrite) {
+          if (mem.write_word(top->io_dmem_reqAddr, top->io_dmem_reqWdata,
+                             static_cast<uint8_t>(top->io_dmem_reqWmask),
+                             cfg.tohost_addr, cfg.quiet_uart, tohost_val)) {
+            halted = true;
+          }
+        } else {
+          mem.on_read_commit(top->io_dmem_reqAddr);
         }
       }
     } else {
@@ -354,6 +409,7 @@ int main(int argc, char** argv) {
             }
           } else {
             dmem_resp_d = mem.read_word(dmem_op.addr);
+            mem.on_read_commit(dmem_op.addr);
           }
           dmem_op.active = false;
         } else {
