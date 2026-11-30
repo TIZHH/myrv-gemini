@@ -5,6 +5,7 @@ import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.cache.{DCache, ICache, StoreBuffer}
 import myrv.config.CoreConfig
 import myrv.core.{DualIssueCore, MyRvCore, OooCore}
+import myrv.mmu.Sv32Mmu
 
 /**
   * Clean SoC top boundary with integrated CLINT timer (0x0200_0000),
@@ -30,8 +31,20 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
 
   if (cfg.enableOoo) {
     val core = Module(new OooCore(cfg))
-    coreImem <> core.io.imem
-    coreDmem <> core.io.dmem
+    val mmu  = Module(new Sv32Mmu(tlbEntries = 8))
+
+    mmu.io.cpuImem   <> core.io.imem
+    core.io.imemFault := mmu.io.imemFault
+    mmu.io.cpuDmem   <> core.io.dmem
+    core.io.dmemFault := mmu.io.dmemFault
+    mmu.io.satp      := core.io.satp
+    mmu.io.priv      := core.io.privMode
+    mmu.io.sum       := core.io.statusSum
+    mmu.io.mxr       := core.io.statusMxr
+    mmu.io.tlbFlush  := core.io.tlbFlush
+
+    coreImem <> mmu.io.physImem
+    coreDmem <> mmu.io.physDmem
     coreDcacheFlushReq      := core.io.dcacheFlushReq
     core.io.dcacheFlushDone := coreDcacheFlushDone
     core.io.icacheMiss      := coreIcacheMiss

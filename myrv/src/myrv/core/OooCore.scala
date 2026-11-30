@@ -23,12 +23,19 @@ import myrv.config.CoreConfig
 class OooCore(val cfg: CoreConfig) extends Module {
   val io = IO(new Bundle {
     val imem            = new IMemBus
+    val imemFault       = Input(Bool())
     val dmem            = new DMemBus
+    val dmemFault       = Input(Bool())
     val dcacheFlushReq  = Output(Bool())
     val dcacheFlushDone = Input(Bool())
     val icacheMiss      = Input(Bool())
     val dcacheMiss      = Input(Bool())
     val timerIrq        = Input(Bool())
+    val satp            = Output(UInt(32.W))
+    val privMode        = Output(UInt(2.W))
+    val statusSum       = Output(Bool())
+    val statusMxr       = Output(Bool())
+    val tlbFlush        = Output(Bool())
     val dbg             = if (cfg.enableSimDebug) Some(new CommitDebugIO) else None
   })
 
@@ -67,6 +74,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val pc              = UInt(32.W)
     val pc4             = UInt(32.W)
     val inst            = UInt(32.W)
+    val fetchFault      = Bool()
     val predTaken       = Bool()
     val predTarget      = UInt(32.W)
     val predPhtIdx      = UInt(bpu.phtBits.W)
@@ -219,8 +227,10 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val lrAddr       = RegInit(0.U(30.W))
 
   // Global ROB-head rollback signals (forward declarations)
-  val robFlush   = Wire(Bool())
-  val robFlushPc = Wire(UInt(32.W))
+  val robFlush        = Wire(Bool())
+  val robFlushPreDmem = Wire(Bool()) // excludes dmem.respValid-dependent faults (prevents SB comb loop)
+  val robFlushPc      = Wire(UInt(32.W))
+  val sv32Active      = Wire(Bool())
 
   // 3-Port Common Data Bus (CDB0 = Alu0/Br, CDB1 = Alu1, CDB2 = Lsu/Mdu)
   val cdb0Valid = Wire(Bool())
@@ -249,6 +259,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val imemBufData0 = RegInit(0.U(32.W))
   val imemBufData1 = RegInit(0.U(32.W))
   val imemBufS1V   = RegInit(false.B)
+  val imemBufFault = RegInit(false.B)
 
   // Need at least 2 free slots in IFQ to accept a dual fetch packet
   val ifqCanPush = ifqCount <= (IfqEntries - 2).U
@@ -267,14 +278,16 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   val ifInst0      = Mux(imemBufValid, imemBufData0, io.imem.respData)
   val ifInst1      = Mux(imemBufValid, imemBufData1, io.imem.respData1)
-  val ifSlot1Avail = Mux(imemBufValid, imemBufS1V, io.imem.respSlot1Valid)
+  val ifFetchFault = Mux(imemBufValid, imemBufFault, io.imemFault)
+  val ifSlot1Avail = Mux(imemBufValid, imemBufS1V, io.imem.respSlot1Valid) && !ifFetchFault &&
+    (!sv32Active || (pc(11, 2) =/= "h3ff".U))
 
   val fetchDual   = ifSlot1Avail && !bpu.io.predTaken
   val slot1Taken  = fetchDual && bpu.io.predTaken1.get
   val nextPcPred  = Mux(
-    bpu.io.predTaken,
-    bpu.io.predTarget,
-    Mux(slot1Taken, bpu.io.predTarget1.get, Mux(fetchDual, pc8, pc4))
+    ifFetchFault,
+    pc4,
+    Mux(bpu.io.predTaken, bpu.io.predTarget, Mux(slot1Taken, bpu.io.predTarget1.get, Mux(fetchDual, pc8, pc4)))
   )
 
   io.imem.reqValid := imemNormalReq || imemStreamReq
@@ -306,6 +319,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
         imemBufData0 := io.imem.respData
         imemBufData1 := io.imem.respData1
         imemBufS1V   := io.imem.respSlot1Valid
+        imemBufFault := io.imemFault
       }.otherwise {
         imemPending := imemStreamReq && io.imem.reqReady
       }
@@ -361,15 +375,15 @@ class OooCore(val cfg: CoreConfig) extends Module {
   def isMdu(c: CtrlSignals): Bool = c.valid && (c.mduOp =/= MduOp.NONE)
   def isAlu(c: CtrlSignals): Bool = c.valid && !isSerial(c) && !isMem(c) && !isMdu(c)
 
-  val d0Serial = isSerial(ctrl0)
-  val d0Mem    = isMem(ctrl0)
-  val d0Mdu    = isMdu(ctrl0)
-  val d0Alu    = isAlu(ctrl0)
+  val d0Serial = isSerial(ctrl0) || ifqEntry0.fetchFault
+  val d0Mem    = isMem(ctrl0) && !ifqEntry0.fetchFault
+  val d0Mdu    = isMdu(ctrl0) && !ifqEntry0.fetchFault
+  val d0Alu    = isAlu(ctrl0) && !ifqEntry0.fetchFault
 
-  val d1Serial = isSerial(ctrl1)
-  val d1Mem    = isMem(ctrl1)
-  val d1Mdu    = isMdu(ctrl1)
-  val d1Alu    = isAlu(ctrl1)
+  val d1Serial = isSerial(ctrl1) || ifqEntry1.fetchFault
+  val d1Mem    = isMem(ctrl1) && !ifqEntry1.fetchFault
+  val d1Mdu    = isMdu(ctrl1) && !ifqEntry1.fetchFault
+  val d1Alu    = isAlu(ctrl1) && !ifqEntry1.fetchFault
 
   // Find up to 2 free slots in AluRs and MduRs
   val aluFreeMask  = VecInit(aluRs.map(!_.valid)).asUInt
@@ -600,6 +614,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val dmemState       = RegInit(DmemState.dIdle)
   val dmemLoadLsqIdx  = RegInit(0.U(LsqPtrBits.W))
   val dmemLoadRobTag  = RegInit(0.U(RobTagBits.W))
+  val dmemLoadVa      = RegInit(0.U(32.W))
   val dmemLoadOff     = RegInit(0.U(2.W))
   val dmemLoadWidth   = RegInit(MemWidth.WORD)
   val dmemLoadUnsig   = RegInit(false.B)
@@ -614,7 +629,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
   // 2. ROB-head committing Store (highest priority on DMem!)
   val headRob         = rob(robHead)
   val headLsq         = lsq(lsqHead)
-  val commitStoreWant = !robFlush && headRob.valid && headRob.done && headRob.isStore &&
+  val commitStoreWant = !robFlushPreDmem && headRob.valid && headRob.done && headRob.isStore &&
     (dmemState === DmemState.dIdle)
 
   val headStoreAddr = headLsq.s1Val + headLsq.imm
@@ -647,7 +662,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val e        = lsq(idx)
     val loadAddr = lsqAgeAddr(k)
     val loadWord = Cat(loadAddr(31, 2), 0.U(2.W))
-    val isMmio   = !loadAddr(31)
+    val isMmio   = !loadAddr(31) && !sv32Active
 
     // Check all strictly older entries j < k
     var olderStoreUnresolved = false.B
@@ -693,7 +708,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
     loadCandFwdVal(k) := Cat(fwdBytes.reverse)
   }
 
-  val anyLoadFwd  = loadCandCanFwd.asUInt.orR && !robFlush
+  val anyLoadFwd  = loadCandCanFwd.asUInt.orR && !robFlushPreDmem
   val loadFwdAge  = PriorityEncoder(loadCandCanFwd.asUInt)
   val loadFwdIdx  = lsqHead + loadFwdAge
   val loadFwdE    = lsq(loadFwdIdx)
@@ -710,13 +725,15 @@ class OooCore(val cfg: CoreConfig) extends Module {
   amoAlu.io.oldVal := amoOldVal
   amoAlu.io.rs2Val := amoS2Val
 
-  val headIsAmo = !robFlush && headRob.valid && headRob.isAmo && amoPendValid && amoS1Rdy && amoS2Rdy
+  val headIsAmo = !robFlushPreDmem && headRob.valid && headRob.isAmo && amoPendValid && amoS1Rdy && amoS2Rdy
   val amoWordAddr = Cat(amoS1Val(31, 2), 0.U(2.W))
-  val amoDone = WireDefault(false.B)
-  val amoRes  = WireDefault(0.U(32.W))
+  val amoDone       = WireDefault(false.B)
+  val amoRes        = WireDefault(0.U(32.W))
+  val amoPageFault  = WireDefault(false.B)
+  val amoFaultCause = WireDefault(15.U(32.W))
 
   val anyLoadMem  = !commitStoreWant && !headIsAmo && (amoState === AmoState.aIdle) &&
-    (dmemState === DmemState.dIdle) && !anyLoadFwd && loadCandCanMem.asUInt.orR && !robFlush
+    (dmemState === DmemState.dIdle) && !anyLoadFwd && loadCandCanMem.asUInt.orR && !robFlushPreDmem
   val loadMemAge  = PriorityEncoder(loadCandCanMem.asUInt)
   val loadMemIdx  = lsqHead + loadMemAge
   val loadMemE    = lsq(loadMemIdx)
@@ -724,7 +741,9 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   // Drive DMem bus
   val storeCommitDone = WireDefault(false.B)
+  val storePageFault  = WireDefault(false.B)
   val loadDmemDone    = WireDefault(false.B)
+  val loadPageFault   = WireDefault(false.B)
 
   io.dmem.reqValid := false.B
   io.dmem.reqWrite := false.B
@@ -737,7 +756,11 @@ class OooCore(val cfg: CoreConfig) extends Module {
       switch(amoState) {
         is(AmoState.aReadWait) {
           when(io.dmem.respValid) {
-            when(headRob.amoOp === AmoOp.LR) {
+            when(io.dmemFault) {
+              amoPageFault  := true.B
+              amoFaultCause := Mux(headRob.amoOp === AmoOp.LR, 13.U(32.W), 15.U(32.W))
+              amoState      := AmoState.aIdle
+            }.elsewhen(headRob.amoOp === AmoOp.LR) {
               amoDone  := true.B
               amoRes   := io.dmem.respRdata
               lrValid  := true.B
@@ -770,9 +793,15 @@ class OooCore(val cfg: CoreConfig) extends Module {
         }
         is(AmoState.aWriteWait) {
           when(io.dmem.respValid) {
-            amoDone  := true.B
-            amoRes   := amoOldVal
-            amoState := AmoState.aIdle
+            when(io.dmemFault) {
+              amoPageFault  := true.B
+              amoFaultCause := 15.U(32.W)
+              amoState      := AmoState.aIdle
+            }.otherwise {
+              amoDone  := true.B
+              amoRes   := amoOldVal
+              amoState := AmoState.aIdle
+            }
           }
         }
       }
@@ -839,6 +868,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
       }.elsewhen(io.dmem.reqReady) {
         dmemLoadLsqIdx  := loadMemIdx
         dmemLoadRobTag  := loadMemE.robTag
+        dmemLoadVa      := loadMemAddr
         dmemLoadOff     := loadMemAddr(1, 0)
         dmemLoadWidth   := loadMemE.memWidth
         dmemLoadUnsig   := loadMemE.memUnsig
@@ -848,8 +878,12 @@ class OooCore(val cfg: CoreConfig) extends Module {
     }
   }.elsewhen(dmemState === DmemState.dStoreCommitWait) {
     when(io.dmem.respValid) {
-      storeCommitDone := true.B
-      dmemState       := DmemState.dIdle
+      when(io.dmemFault) {
+        storePageFault := true.B
+      }.otherwise {
+        storeCommitDone := true.B
+      }
+      dmemState := DmemState.dIdle
     }
   }.elsewhen(dmemState === DmemState.dLoadWait) {
     when(robFlush && !io.dmem.respValid) {
@@ -857,7 +891,11 @@ class OooCore(val cfg: CoreConfig) extends Module {
     }
     when(io.dmem.respValid) {
       when(!dmemLoadDiscard && !robFlush) {
-        loadDmemDone := true.B
+        when(io.dmemFault) {
+          loadPageFault := true.B
+        }.otherwise {
+          loadDmemDone := true.B
+        }
       }
       dmemLoadDiscard := false.B
       dmemState       := DmemState.dIdle
@@ -897,6 +935,12 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   // Asynchronous CLINT Timer Interrupt taken precisely at ROB head when DMem & AMO are idle
   val curPriv = csrFile.io.privMode
+  sv32Active := csrFile.io.satp(31) && (curPriv <= 1.U)
+  io.satp      := csrFile.io.satp
+  io.privMode  := curPriv
+  io.statusSum := csrFile.io.statusSum
+  io.statusMxr := csrFile.io.statusMxr
+
   val takeTimerIrq = headRob.valid && csrFile.io.timerIrqPending &&
     !headRob.isTrap && !headRob.isMret && !headRob.isSret &&
     (dmemState === DmemState.dIdle) && (amoState === AmoState.aIdle)
@@ -908,7 +952,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val sfencePrivIllegal = headRob.valid && headRob.isSfenceVma && (curPriv === 0.U)
   val privIllegalTrap   = csrPrivIllegal || mretPrivIllegal || sretPrivIllegal || sfencePrivIllegal
 
-  val headIsSyncTrap = headRob.valid && (headRob.done || csrPrivIllegal) && (headRob.isTrap || privIllegalTrap) && !takeTimerIrq
+  val headIsStaticTrap = headRob.valid && (headRob.done || csrPrivIllegal) && (headRob.isTrap || privIllegalTrap) && !takeTimerIrq
+  val headIsSyncTrap   = headIsStaticTrap || storePageFault || amoPageFault
   val headIsMret     = headRob.valid && headRob.done && headRob.isMret && !mretPrivIllegal && !takeTimerIrq
   val headIsSret     = headRob.valid && headRob.done && headRob.isSret && !sretPrivIllegal && !takeTimerIrq
   val headIsFence    = headRob.valid && headRob.done && headRob.isFence && !takeTimerIrq
@@ -928,7 +973,10 @@ class OooCore(val cfg: CoreConfig) extends Module {
   commit0Amo       := headIsAmo && amoDone && (dmemState === DmemState.dIdle)
   val commit0Mret   = headIsMret && (dmemState === DmemState.dIdle)
   val commit0Sret   = headIsSret && (dmemState === DmemState.dIdle)
-  val commit0Trap   = (headIsSyncTrap || takeTimerIrq) && (dmemState === DmemState.dIdle)
+  val commit0Trap   = (headIsSyncTrap && ((dmemState === DmemState.dIdle) || storePageFault || amoPageFault)) ||
+    (takeTimerIrq && (dmemState === DmemState.dIdle))
+
+  io.tlbFlush := commit0Sfence
 
   val commit0Retire = commit0Normal || commit0Store || commit0Fence || commit0Sfence || commit0Csr || commit0Amo || commit0Mret || commit0Sret
   val commit0Any    = commit0Retire || commit0Trap
@@ -952,10 +1000,22 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   val commitCnt = Mux(commit1Retire, 2.U(2.W), Mux(commit0Any, 1.U(2.W), 0.U(2.W)))
 
-  // CSR execution & dynamic ECALL/privilege trap causes at ROB head
+  // CSR execution & dynamic ECALL/privilege/page-fault trap causes at ROB head
   val ecallCause    = Mux(curPriv === 3.U, 11.U(32.W), Mux(curPriv === 1.U, 9.U(32.W), 8.U(32.W)))
-  val syncTrapCause = Mux(privIllegalTrap, 2.U(32.W), Mux(headRob.isEcall, ecallCause, headRob.trapCause))
-  val syncTrapVal   = Mux(privIllegalTrap, headRob.inst, headRob.trapVal)
+  val syncTrapCause = Mux(
+    storePageFault,
+    15.U(32.W),
+    Mux(
+      amoPageFault,
+      amoFaultCause,
+      Mux(privIllegalTrap, 2.U(32.W), Mux(headRob.isEcall, ecallCause, headRob.trapCause))
+    )
+  )
+  val syncTrapVal = Mux(
+    storePageFault,
+    headStoreAddr,
+    Mux(amoPageFault, amoS1Val, Mux(privIllegalTrap, headRob.inst, headRob.trapVal))
+  )
 
   csrFile.io.valid     := commit0Csr
   csrFile.io.op        := headRob.csrOp
@@ -972,6 +1032,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
   // Global ROB-head rollback signal (also flushes speculative fetch after satp write / SFENCE.VMA)
   val satpWriteFlush = commit0Csr && (headRob.csrAddr === "h180".U) &&
     ((headRob.csrOp === CsrOp.RW) || (headRob.csrRs1Addr =/= 0.U))
+  robFlushPreDmem := (commit0Normal && headRob.mispred) || headIsStaticTrap || takeTimerIrq ||
+    commit0Mret || commit0Sret || commit0Sfence || satpWriteFlush
   robFlush := (commit0Normal && headRob.mispred) || commit0Trap || commit0Mret || commit0Sret || commit0Sfence || satpWriteFlush
   robFlushPc := Mux(
     commit0Trap,
@@ -1038,7 +1100,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
       e0.pc              := pc
       e0.pc4             := pc4
       e0.inst            := ifInst0
-      e0.predTaken       := bpu.io.predTaken
+      e0.fetchFault      := ifFetchFault
+      e0.predTaken       := Mux(ifFetchFault, false.B, bpu.io.predTaken)
       e0.predTarget      := bpu.io.predTarget
       e0.predPhtIdx      := bpu.io.predPhtIdx
       e0.predGhr         := bpu.io.predGhr
@@ -1052,6 +1115,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
         e1.pc              := pc4
         e1.pc4             := pc8
         e1.inst            := ifInst1
+        e1.fetchFault      := false.B
         e1.predTaken       := bpu.io.predTaken1.get
         e1.predTarget      := bpu.io.predTarget1.get
         e1.predPhtIdx      := bpu.io.predPhtIdx1.get
@@ -1098,16 +1162,25 @@ class OooCore(val cfg: CoreConfig) extends Module {
   when(storeResolveFire) {
     rob(storeResolveTag).done := true.B
   }
+  when(loadPageFault) {
+    rob(dmemLoadRobTag).done      := true.B
+    rob(dmemLoadRobTag).isTrap    := true.B
+    rob(dmemLoadRobTag).trapCause := 13.U(32.W)
+    rob(dmemLoadRobTag).trapVal   := dmemLoadVa
+    lsq(dmemLoadLsqIdx).done      := true.B
+    lsq(dmemLoadLsqIdx).issued    := true.B
+  }
 
   // Helper to populate a ROB entry at dispatch
   def makeRobEntry(ifqE: IfqEntry, ctrl: CtrlSignals, rd: UInt, rs1: UInt): RobEntry = {
-    val r          = Wire(new RobEntry)
-    val isBr       = ctrl.valid && (ctrl.brType =/= BrType.NONE)
-    val isUncond   = (ctrl.brType === BrType.JAL) || (ctrl.brType === BrType.JALR)
-    val rdIsLink   = (rd === 1.U) || (rd === 5.U)
-    val rs1IsLink  = (rs1 === 1.U) || (rs1 === 5.U)
-    val isIllegal  = !ctrl.valid
-    val isTrapInst = isIllegal || ctrl.isEcall || ctrl.isEbreak
+    val r            = Wire(new RobEntry)
+    val isFetchFault = ifqE.fetchFault
+    val isBr         = !isFetchFault && ctrl.valid && (ctrl.brType =/= BrType.NONE)
+    val isUncond     = (ctrl.brType === BrType.JAL) || (ctrl.brType === BrType.JALR)
+    val rdIsLink     = (rd === 1.U) || (rd === 5.U)
+    val rs1IsLink    = (rs1 === 1.U) || (rs1 === 5.U)
+    val isIllegal    = !isFetchFault && !ctrl.valid
+    val isTrapInst   = isFetchFault || isIllegal || ctrl.isEcall || ctrl.isEbreak
 
     r.valid           := true.B
     r.done            := isTrapInst || ctrl.isMret || ctrl.isSret || ctrl.isFence || ctrl.isSfenceVma
@@ -1144,12 +1217,12 @@ class OooCore(val cfg: CoreConfig) extends Module {
     r.amoOp           := ctrl.amoOp
     r.isFence         := ctrl.valid && ctrl.isFence
     r.isSfenceVma     := ctrl.valid && ctrl.isSfenceVma
-    r.isEcall         := ctrl.valid && ctrl.isEcall
+    r.isEcall         := !isFetchFault && ctrl.valid && ctrl.isEcall
     r.isTrap          := isTrapInst
-    r.trapCause       := Mux(isIllegal, 2.U(32.W), Mux(ctrl.isEbreak, 3.U(32.W), 11.U(32.W)))
-    r.trapVal         := Mux(isIllegal, ifqE.inst, Mux(ctrl.isEbreak, ifqE.pc, 0.U(32.W)))
-    r.isMret          := ctrl.valid && ctrl.isMret
-    r.isSret          := ctrl.valid && ctrl.isSret
+    r.trapCause       := Mux(isFetchFault, 12.U(32.W), Mux(isIllegal, 2.U(32.W), Mux(ctrl.isEbreak, 3.U(32.W), 11.U(32.W))))
+    r.trapVal         := Mux(isFetchFault, ifqE.pc, Mux(isIllegal, ifqE.inst, Mux(ctrl.isEbreak, ifqE.pc, 0.U(32.W))))
+    r.isMret          := !isFetchFault && ctrl.valid && ctrl.isMret
+    r.isSret          := !isFetchFault && ctrl.valid && ctrl.isSret
     r
   }
 
