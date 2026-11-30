@@ -4,7 +4,7 @@ import chisel3._
 import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.cache.{DCache, ICache, StoreBuffer}
 import myrv.config.CoreConfig
-import myrv.core.{DualIssueCore, MyRvCore}
+import myrv.core.{DualIssueCore, MyRvCore, OooCore}
 
 /**
   * Clean SoC top boundary with integrated CLINT timer (0x0200_0000),
@@ -28,7 +28,20 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
   val coreIcacheMiss      = Wire(Bool())
   val coreDcacheMiss      = Wire(Bool())
 
-  if (cfg.issueWidth == 2) {
+  if (cfg.enableOoo) {
+    val core = Module(new OooCore(cfg))
+    coreImem <> core.io.imem
+    coreDmem <> core.io.dmem
+    coreDcacheFlushReq      := core.io.dcacheFlushReq
+    core.io.dcacheFlushDone := coreDcacheFlushDone
+    core.io.icacheMiss      := coreIcacheMiss
+    core.io.dcacheMiss      := coreDcacheMiss
+    core.io.timerIrq        := clint.io.timerIrq
+    (io.dbg, core.io.dbg) match {
+      case (Some(out), Some(in)) => out <> in
+      case _                     =>
+    }
+  } else if (cfg.issueWidth == 2) {
     val core = Module(new DualIssueCore(cfg))
     coreImem <> core.io.imem
     coreDmem <> core.io.dmem

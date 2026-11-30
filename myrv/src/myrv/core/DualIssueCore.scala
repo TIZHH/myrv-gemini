@@ -406,6 +406,7 @@ class DualIssueCore(val cfg: CoreConfig) extends Module {
   mulPipe.io.b     := fwd0Rs2
 
   val divUnit = Module(new DivUnit)
+  divUnit.io.flush := false.B
 
   // Pipe 0 CSR, Privileged Traps & Hardware PMU
   val csrFile = Module(new CsrFile)

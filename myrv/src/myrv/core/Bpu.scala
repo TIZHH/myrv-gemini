@@ -13,7 +13,7 @@ import myrv.config.{BranchPredictorMode, CoreConfig}
   *   - GShareRas      : BTB + Speculative-GHR GShare PHT (PC ^ specGHR) + 8-entry RAS
   *   - Tournament     : BTB + Choice PHT selecting between Local 2-bit BHT & Speculative GShare + RAS
   */
-class Bpu(val cfg: CoreConfig) extends Module {
+class Bpu(val cfg: CoreConfig, val dualQuery: Boolean = false) extends Module {
   require(isPow2(cfg.btbEntries), "btbEntries must be a power of 2")
   require(isPow2(cfg.phtEntries), "phtEntries must be a power of 2")
   require(isPow2(cfg.rasEntries), "rasEntries must be a power of 2")
@@ -24,7 +24,7 @@ class Bpu(val cfg: CoreConfig) extends Module {
   val rasBits = log2Ceil(cfg.rasEntries)
 
   val io = IO(new Bundle {
-    // IF-stage combinational query
+    // IF-stage combinational query (Slot 0 = queryPc, optional Slot 1 = queryPc + 4)
     val queryPc         = Input(UInt(32.W))
     val queryFire       = Input(Bool())
     val predTaken       = Output(Bool())
@@ -34,6 +34,16 @@ class Bpu(val cfg: CoreConfig) extends Module {
     val predLocalTaken  = Output(Bool())
     val predGshareTaken = Output(Bool())
     val predRasSp       = Output(UInt(rasBits.W))
+
+    // Optional Slot 1 (pc + 4) query outputs (used when dualQuery = true)
+    val queryFire1       = if (dualQuery) Some(Input(Bool())) else None
+    val predTaken1       = if (dualQuery) Some(Output(Bool())) else None
+    val predTarget1      = if (dualQuery) Some(Output(UInt(32.W))) else None
+    val predPhtIdx1      = if (dualQuery) Some(Output(UInt(phtBits.W))) else None
+    val predGhr1         = if (dualQuery) Some(Output(UInt(phtBits.W))) else None
+    val predLocalTaken1  = if (dualQuery) Some(Output(Bool())) else None
+    val predGshareTaken1 = if (dualQuery) Some(Output(Bool())) else None
+    val predRasSp1       = if (dualQuery) Some(Output(UInt(rasBits.W))) else None
 
     // EX-stage resolution & training
     val updValid        = Input(Bool())
@@ -61,6 +71,13 @@ class Bpu(val cfg: CoreConfig) extends Module {
     io.predLocalTaken  := false.B
     io.predGshareTaken := false.B
     io.predRasSp       := 0.U
+    io.predTaken1.foreach(_ := false.B)
+    io.predTarget1.foreach(_ := io.queryPc + 8.U)
+    io.predPhtIdx1.foreach(_ := 0.U)
+    io.predGhr1.foreach(_ := 0.U)
+    io.predLocalTaken1.foreach(_ := false.B)
+    io.predGshareTaken1.foreach(_ := false.B)
+    io.predRasSp1.foreach(_ := 0.U)
   } else {
     val useGShare     = (cfg.bpMode == BranchPredictorMode.GShareRas) || (cfg.bpMode == BranchPredictorMode.Tournament)
     val useLocal      = (cfg.bpMode == BranchPredictorMode.Bht2Bit) || (cfg.bpMode == BranchPredictorMode.Tournament)
@@ -128,6 +145,33 @@ class Bpu(val cfg: CoreConfig) extends Module {
     io.predGshareTaken := gshareTaken
     io.predRasSp       := rasSp
 
+    // Optional Slot 1 (pc + 4) combinational query (evaluated assuming Slot 0 was not taken)
+    val qPc1        = io.queryPc + 4.U
+    val qBtbIdx1    = qPc1(btbBits + 1, 2)
+    val qBtbTag1    = qPc1(31, btbBits + 2)
+    val qEntry1     = btb(qBtbIdx1)
+    val btbHit1     = qEntry1.valid && (qEntry1.tag === qBtbTag1)
+    val ghrAfter0   = Mux(btbHit && !qEntry.isUncond, Cat(specGhr(phtBits - 2, 0), condPredTaken), specGhr)
+    val qLocalIdx1  = qPc1(phtBits + 1, 2)
+    val qGshareIdx1 = qLocalIdx1 ^ ghrAfter0
+    val localTaken1  = localPht.map(t => t(qLocalIdx1)(1)).getOrElse(false.B)
+    val gshareTaken1 = gsharePht.map(t => t(qGshareIdx1)(1)).getOrElse(false.B)
+    val useGsChoice1 = choicePht.map(t => t(qLocalIdx1)(1)).getOrElse(false.B)
+    val condPredTaken1 = if (useTournament) {
+      Mux(useGsChoice1, gshareTaken1, localTaken1)
+    } else if (useGShare) {
+      gshareTaken1
+    } else {
+      localTaken1
+    }
+    io.predTaken1.foreach(_ := btbHit1 && (qEntry1.isUncond || condPredTaken1))
+    io.predTarget1.foreach(_ := Mux(useRas.B && qEntry1.isRet, rasTop, qEntry1.target))
+    io.predPhtIdx1.foreach(_ := (if (useGShare) qGshareIdx1 else qLocalIdx1))
+    io.predGhr1.foreach(_ := ghrAfter0)
+    io.predLocalTaken1.foreach(_ := localTaken1)
+    io.predGshareTaken1.foreach(_ := gshareTaken1)
+    io.predRasSp1.foreach(_ := rasSp)
+
     // ----------------
     // EX Training & Speculative GHR / RAS Checkpoint Recovery
     // ----------------
@@ -165,6 +209,7 @@ class Bpu(val cfg: CoreConfig) extends Module {
     }
 
     // Speculative GHR update in IF, exact rollback in EX on misprediction
+    val fire1 = io.queryFire1.getOrElse(false.B)
     if (useGShare) {
       when(io.updValid && io.updMispred) {
         when(io.updIsCond) {
@@ -172,8 +217,10 @@ class Bpu(val cfg: CoreConfig) extends Module {
         }.otherwise {
           specGhr := io.updGhr
         }
-      }.elsewhen(io.queryFire && btbHit && !qEntry.isUncond) {
-        specGhr := Cat(specGhr(phtBits - 2, 0), condPredTaken)
+      }.elsewhen(io.queryFire) {
+        val g1 = Mux(btbHit && !qEntry.isUncond, Cat(specGhr(phtBits - 2, 0), condPredTaken), specGhr)
+        val g2 = Mux(fire1 && btbHit1 && !qEntry1.isUncond, Cat(g1(phtBits - 2, 0), condPredTaken1), g1)
+        specGhr := g2
       }
     }
 
@@ -188,11 +235,18 @@ class Bpu(val cfg: CoreConfig) extends Module {
         }.otherwise {
           rasSp := io.updRasSp
         }
-      }.elsewhen(io.queryFire && btbHit) {
+      }.elsewhen(io.queryFire && btbHit && (qEntry.isCall || qEntry.isRet)) {
         when(qEntry.isCall) {
           rasStack(rasSp) := io.queryPc + 4.U
           rasSp           := rasSp + 1.U
         }.elsewhen(qEntry.isRet) {
+          rasSp := rasSp - 1.U
+        }
+      }.elsewhen(fire1 && btbHit1 && (qEntry1.isCall || qEntry1.isRet)) {
+        when(qEntry1.isCall) {
+          rasStack(rasSp) := qPc1 + 4.U
+          rasSp           := rasSp + 1.U
+        }.elsewhen(qEntry1.isRet) {
           rasSp := rasSp - 1.U
         }
       }

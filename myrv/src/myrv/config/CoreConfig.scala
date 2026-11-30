@@ -29,6 +29,7 @@ case class CoreConfig(
   resetPC: BigInt = BigInt("80000000", 16),
   enableSimDebug: Boolean = true,
   issueWidth: Int = 1,
+  enableOoo: Boolean = false,
   bpMode: BranchPredictorMode = BranchPredictorMode.Tournament,
   btbEntries: Int = 64,
   phtEntries: Int = 512,

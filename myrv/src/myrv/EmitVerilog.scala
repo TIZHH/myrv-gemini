@@ -10,6 +10,7 @@ object EmitVerilog extends App {
   var enableSimDebug = true
   var emitFpga       = false
   var issueWidth     = 1
+  var enableOoo      = false
   var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
   var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
@@ -47,6 +48,9 @@ object EmitVerilog extends App {
       case "--width" if i + 1 < args.length =>
         issueWidth = args(i + 1).toInt
         i += 2
+      case "--ooo" =>
+        enableOoo = true
+        i += 1
       case "--bp" if i + 1 < args.length =>
         args(i + 1) match {
           case "none"       => bpMode = BranchPredictorMode.AlwaysNotTaken
@@ -89,6 +93,7 @@ object EmitVerilog extends App {
   val cfg = CoreConfig(
     enableSimDebug = enableSimDebug,
     issueWidth = issueWidth,
+    enableOoo = enableOoo,
     bpMode = bpMode,
     phtEntries = phtEntries,
     cache = cacheCfg,

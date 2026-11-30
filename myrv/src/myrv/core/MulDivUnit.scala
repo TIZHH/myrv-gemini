@@ -42,6 +42,7 @@ class MulPipe extends Module {
 
 class DivUnit extends Module {
   val io = IO(new Bundle {
+    val flush     = Input(Bool())
     val reqValid  = Input(Bool())
     val op        = Input(MduOp())
     val a         = Input(UInt(32.W))
@@ -128,5 +129,9 @@ class DivUnit extends Module {
         state := State.sIdle
       }
     }
+  }
+
+  when(io.flush) {
+    state := State.sIdle
   }
 }

@@ -249,6 +249,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   mulPipe.io.b     := fwdRs2
 
   val divUnit = Module(new DivUnit)
+  divUnit.io.flush := false.B
 
   // Zicsr, Privileged Traps & Hardware PMU
   val csrFile = Module(new CsrFile)
