@@ -15,7 +15,8 @@ case class CacheConfig(
   enabled: Boolean = true,
   sets: Int = 32,
   ways: Int = 2,
-  lineBytes: Int = 16
+  lineBytes: Int = 16,
+  enablePrefetch: Boolean = false
 ) {
   def totalBytes: Int = sets * ways * lineBytes
 }

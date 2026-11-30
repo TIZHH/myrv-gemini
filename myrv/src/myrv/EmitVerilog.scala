@@ -14,6 +14,7 @@ object EmitVerilog extends App {
   var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
   var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+  var enablePrefetch    = false
   var enableStoreBuffer = true
   var initHexFile    = ""
   var tohostAddr     = BigInt("80001000", 16)
@@ -70,8 +71,18 @@ object EmitVerilog extends App {
           case "none" => cacheCfg = CacheConfig(enabled = false)
           case "dm"   => cacheCfg = CacheConfig(enabled = true, sets = 64, ways = 1, lineBytes = 16)
           case "2way" => cacheCfg = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+          case "4k"   => cacheCfg = CacheConfig(enabled = true, sets = 128, ways = 2, lineBytes = 16)
           case other =>
-            System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way)")
+            System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way|4k)")
+            sys.exit(1)
+        }
+        i += 2
+      case "--prefetch" if i + 1 < args.length =>
+        args(i + 1) match {
+          case "on"  => enablePrefetch = true
+          case "off" => enablePrefetch = false
+          case other =>
+            System.err.println(s"Unknown --prefetch mode: $other (expected on|off)")
             sys.exit(1)
         }
         i += 2
@@ -96,7 +107,7 @@ object EmitVerilog extends App {
     enableOoo = enableOoo,
     bpMode = bpMode,
     phtEntries = phtEntries,
-    cache = cacheCfg,
+    cache = cacheCfg.copy(enablePrefetch = enablePrefetch),
     enableStoreBuffer = enableStoreBuffer
   )
 
