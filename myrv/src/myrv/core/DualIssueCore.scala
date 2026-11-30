@@ -446,6 +446,7 @@ class DualIssueCore(val cfg: CoreConfig) extends Module {
   csrFile.io.trapCause := trapCause
   csrFile.io.trapVal   := trapVal
   csrFile.io.mretTaken := exMret && !memStall && !exStall
+  csrFile.io.sretTaken := false.B
 
   // Pipe 0 Branch resolution
   val brUnit = Module(new BranchUnit)

@@ -294,6 +294,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   csrFile.io.trapCause := trapCause
   csrFile.io.trapVal   := trapVal
   csrFile.io.mretTaken := exMret && !memStall && !exStall
+  csrFile.io.sretTaken := false.B
 
   // Branch resolution & prediction verification
   val brUnit = Module(new BranchUnit)

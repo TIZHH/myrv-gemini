@@ -108,10 +108,12 @@ class Decoder extends Module {
     AMOMAXU_W -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
 
     // Fence & System
-    FENCE  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
-    ECALL  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
-    EBREAK -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
-    MRET   -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE)
+    FENCE      -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    SFENCE_VMA -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    ECALL      -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    EBREAK     -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    MRET       -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
+    SRET       -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE)
   )
 
   val decoded = ListLookup(io.inst, default, table)
@@ -151,8 +153,10 @@ class Decoder extends Module {
   io.ctrl.memWidth := MemWidth.safe(decoded(12).asUInt)._1
   io.ctrl.memUnsig := decoded(13).asTypeOf(Bool())
   io.ctrl.brType   := BrType.safe(decoded(14).asUInt)._1
-  io.ctrl.isFence  := (io.inst(6, 0) === "b0001111".U)
-  io.ctrl.isEcall  := (io.inst === "h00000073".U)
-  io.ctrl.isEbreak := (io.inst === "h00100073".U)
-  io.ctrl.isMret   := (io.inst === "h30200073".U)
+  io.ctrl.isFence     := (io.inst(6, 0) === "b0001111".U)
+  io.ctrl.isSfenceVma := (io.inst(31, 25) === "b0001001".U) && (io.inst(14, 0) === "b000000001110011".U)
+  io.ctrl.isEcall     := (io.inst === "h00000073".U)
+  io.ctrl.isEbreak    := (io.inst === "h00100073".U)
+  io.ctrl.isMret      := (io.inst === "h30200073".U)
+  io.ctrl.isSret      := (io.inst === "h10200073".U)
 }

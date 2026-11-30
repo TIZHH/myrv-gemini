@@ -63,10 +63,12 @@ class CtrlSignals extends Bundle {
   val memWidth = MemWidth()
   val memUnsig = Bool()
   val brType   = BrType()
-  val isFence  = Bool()
-  val isEcall  = Bool()
-  val isEbreak = Bool()
-  val isMret   = Bool()
+  val isFence     = Bool()
+  val isSfenceVma = Bool()
+  val isEcall     = Bool()
+  val isEbreak    = Bool()
+  val isMret      = Bool()
+  val isSret      = Bool()
 }
 
 /**
@@ -156,8 +158,10 @@ object Rv32iInst {
   def AMOMAXU_W = BitPat("b11100????????????010?????0101111")
 
   // Fence & System Traps
-  def FENCE  = BitPat("b?????????????????000?????0001111")
-  def ECALL  = BitPat("b00000000000000000000000001110011")
-  def EBREAK = BitPat("b00000000000100000000000001110011")
-  def MRET   = BitPat("b00110000001000000000000001110011")
+  def FENCE      = BitPat("b?????????????????000?????0001111")
+  def SFENCE_VMA = BitPat("b0001001??????????000000001110011")
+  def ECALL      = BitPat("b00000000000000000000000001110011")
+  def EBREAK     = BitPat("b00000000000100000000000001110011")
+  def MRET       = BitPat("b00110000001000000000000001110011")
+  def SRET       = BitPat("b00010000001000000000000001110011")
 }

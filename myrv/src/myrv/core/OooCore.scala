@@ -117,10 +117,13 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val isAmo           = Bool()
     val amoOp           = AmoOp()
     val isFence         = Bool()
+    val isSfenceVma     = Bool()
+    val isEcall         = Bool()
     val isTrap          = Bool()
     val trapCause       = UInt(32.W)
     val trapVal         = UInt(32.W)
     val isMret          = Bool()
+    val isSret          = Bool()
   }
 
   class AluRsEntry extends Bundle {
@@ -351,7 +354,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   // Classify dispatch destinations
   def isSerial(c: CtrlSignals): Bool =
-    !c.valid || (c.csrOp =/= CsrOp.NONE) || (c.amoOp =/= AmoOp.NONE) || c.isFence || c.isEcall || c.isEbreak || c.isMret
+    !c.valid || (c.csrOp =/= CsrOp.NONE) || (c.amoOp =/= AmoOp.NONE) ||
+      c.isFence || c.isSfenceVma || c.isEcall || c.isEbreak || c.isMret || c.isSret
 
   def isMem(c: CtrlSignals): Bool = c.valid && (c.memRead || c.memWrite)
   def isMdu(c: CtrlSignals): Bool = c.valid && (c.mduOp =/= MduOp.NONE)
@@ -892,32 +896,45 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val headRob1 = rob(robHead1)
 
   // Asynchronous CLINT Timer Interrupt taken precisely at ROB head when DMem & AMO are idle
+  val curPriv = csrFile.io.privMode
   val takeTimerIrq = headRob.valid && csrFile.io.timerIrqPending &&
-    !headRob.isTrap && !headRob.isMret && (dmemState === DmemState.dIdle) && (amoState === AmoState.aIdle)
+    !headRob.isTrap && !headRob.isMret && !headRob.isSret &&
+    (dmemState === DmemState.dIdle) && (amoState === AmoState.aIdle)
 
-  val headIsSyncTrap = headRob.valid && headRob.done && headRob.isTrap && !takeTimerIrq
-  val headIsMret     = headRob.valid && headRob.done && headRob.isMret && !takeTimerIrq
+  // Runtime privilege enforcement at ROB head (exact non-speculative curPriv)
+  val csrPrivIllegal    = headRob.valid && headRob.isCsr && (curPriv < headRob.csrAddr(9, 8))
+  val mretPrivIllegal   = headRob.valid && headRob.isMret && (curPriv =/= 3.U)
+  val sretPrivIllegal   = headRob.valid && headRob.isSret && (curPriv === 0.U)
+  val sfencePrivIllegal = headRob.valid && headRob.isSfenceVma && (curPriv === 0.U)
+  val privIllegalTrap   = csrPrivIllegal || mretPrivIllegal || sretPrivIllegal || sfencePrivIllegal
+
+  val headIsSyncTrap = headRob.valid && (headRob.done || csrPrivIllegal) && (headRob.isTrap || privIllegalTrap) && !takeTimerIrq
+  val headIsMret     = headRob.valid && headRob.done && headRob.isMret && !mretPrivIllegal && !takeTimerIrq
+  val headIsSret     = headRob.valid && headRob.done && headRob.isSret && !sretPrivIllegal && !takeTimerIrq
   val headIsFence    = headRob.valid && headRob.done && headRob.isFence && !takeTimerIrq
-  val headIsCsr      = headRob.valid && headRob.isCsr && (!csrPendValid || csrPendReady) && !takeTimerIrq
-  val headIsMispred  = headRob.valid && headRob.done && headRob.mispred && !headIsSyncTrap && !headIsMret && !takeTimerIrq
+  val headIsSfence   = headRob.valid && headRob.done && headRob.isSfenceVma && !sfencePrivIllegal && !takeTimerIrq
+  val headIsCsr      = headRob.valid && headRob.isCsr && !csrPrivIllegal && (!csrPendValid || csrPendReady) && !takeTimerIrq
+  val headIsMispred  = headRob.valid && headRob.done && headRob.mispred && !headIsSyncTrap && !headIsMret && !headIsSret && !takeTimerIrq
 
   io.dcacheFlushReq := headIsFence && (dmemState === DmemState.dIdle)
 
   // Slot 0 commit conditions
   val commit0Normal = headRob.valid && headRob.done && !headRob.isStore && !headRob.isCsr && !headRob.isAmo &&
-    !headRob.isFence && !headRob.isTrap && !headRob.isMret && !takeTimerIrq
+    !headRob.isFence && !headRob.isSfenceVma && !headRob.isTrap && !headRob.isMret && !headRob.isSret && !takeTimerIrq
   val commit0Store  = headRob.valid && headRob.done && headRob.isStore && storeCommitDone && !takeTimerIrq
   val commit0Fence  = headIsFence && (dmemState === DmemState.dIdle) && io.dcacheFlushDone
+  val commit0Sfence = headIsSfence && (dmemState === DmemState.dIdle)
   commit0Csr       := headIsCsr && (dmemState === DmemState.dIdle)
   commit0Amo       := headIsAmo && amoDone && (dmemState === DmemState.dIdle)
   val commit0Mret   = headIsMret && (dmemState === DmemState.dIdle)
+  val commit0Sret   = headIsSret && (dmemState === DmemState.dIdle)
   val commit0Trap   = (headIsSyncTrap || takeTimerIrq) && (dmemState === DmemState.dIdle)
 
-  val commit0Retire = commit0Normal || commit0Store || commit0Fence || commit0Csr || commit0Amo || commit0Mret
+  val commit0Retire = commit0Normal || commit0Store || commit0Fence || commit0Sfence || commit0Csr || commit0Amo || commit0Mret || commit0Sret
   val commit0Any    = commit0Retire || commit0Trap
 
-  // Invalidate LR/SC reservation on trap, MRET, or matching store commit
-  when(commit0Trap || commit0Mret) {
+  // Invalidate LR/SC reservation on trap, MRET/SRET, or matching store commit
+  when(commit0Trap || commit0Mret || commit0Sret) {
     lrValid := false.B
   }.elsewhen(commit0Store && lrValid && (headStoreAddr(31, 2) === lrAddr)) {
     lrValid := false.B
@@ -925,16 +942,21 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   // Slot 1 co-commits in the same cycle if Slot 0 was a clean non-redirecting commit
   val slot0BlocksDual = headRob.isStore || headRob.isCsr || headRob.isAmo || headRob.isFence ||
-    headRob.isTrap || headRob.isMret || headRob.mispred || takeTimerIrq
+    headRob.isSfenceVma || headRob.isTrap || headRob.isMret || headRob.isSret || headRob.mispred || takeTimerIrq
   val slot1Clean = headRob1.valid && headRob1.done && !headRob1.isStore &&
     !(headRob.isLoad && headRob1.isLoad) &&
-    !headRob1.isCsr && !headRob1.isAmo && !headRob1.isFence && !headRob1.isTrap && !headRob1.isMret &&
+    !headRob1.isCsr && !headRob1.isAmo && !headRob1.isFence && !headRob1.isSfenceVma &&
+    !headRob1.isTrap && !headRob1.isMret && !headRob1.isSret &&
     !headRob1.mispred && !headRob1.isBranch
   val commit1Retire = commit0Normal && !slot0BlocksDual && slot1Clean
 
   val commitCnt = Mux(commit1Retire, 2.U(2.W), Mux(commit0Any, 1.U(2.W), 0.U(2.W)))
 
-  // CSR execution at ROB head
+  // CSR execution & dynamic ECALL/privilege trap causes at ROB head
+  val ecallCause    = Mux(curPriv === 3.U, 11.U(32.W), Mux(curPriv === 1.U, 9.U(32.W), 8.U(32.W)))
+  val syncTrapCause = Mux(privIllegalTrap, 2.U(32.W), Mux(headRob.isEcall, ecallCause, headRob.trapCause))
+  val syncTrapVal   = Mux(privIllegalTrap, headRob.inst, headRob.trapVal)
+
   csrFile.io.valid     := commit0Csr
   csrFile.io.op        := headRob.csrOp
   csrFile.io.addr      := headRob.csrAddr
@@ -942,16 +964,23 @@ class OooCore(val cfg: CoreConfig) extends Module {
   csrFile.io.wen       := (headRob.csrOp === CsrOp.RW) || (headRob.csrRs1Addr =/= 0.U)
   csrFile.io.trapTaken := commit0Trap
   csrFile.io.trapPc    := headRob.pc
-  csrFile.io.trapCause := Mux(takeTimerIrq, "h80000007".U(32.W), headRob.trapCause)
-  csrFile.io.trapVal   := Mux(takeTimerIrq, 0.U(32.W), headRob.trapVal)
+  csrFile.io.trapCause := Mux(takeTimerIrq, csrFile.io.irqCause, syncTrapCause)
+  csrFile.io.trapVal   := Mux(takeTimerIrq, 0.U(32.W), syncTrapVal)
   csrFile.io.mretTaken := commit0Mret
+  csrFile.io.sretTaken := commit0Sret
 
-  // Global ROB-head rollback signal
-  robFlush := (commit0Normal && headRob.mispred) || commit0Trap || commit0Mret
+  // Global ROB-head rollback signal (also flushes speculative fetch after satp write / SFENCE.VMA)
+  val satpWriteFlush = commit0Csr && (headRob.csrAddr === "h180".U) &&
+    ((headRob.csrOp === CsrOp.RW) || (headRob.csrRs1Addr =/= 0.U))
+  robFlush := (commit0Normal && headRob.mispred) || commit0Trap || commit0Mret || commit0Sret || commit0Sfence || satpWriteFlush
   robFlushPc := Mux(
     commit0Trap,
     csrFile.io.trapTarget,
-    Mux(commit0Mret, csrFile.io.mretTarget, headRob.redirectPc)
+    Mux(
+      commit0Mret,
+      csrFile.io.mretTarget,
+      Mux(commit0Sret, csrFile.io.sretTarget, Mux(commit0Sfence || satpWriteFlush, headRob.pc4, headRob.redirectPc))
+    )
   )
 
   // Train BPU cleanly in-order at ROB head (zero wrong-path pollution!)
@@ -1081,7 +1110,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val isTrapInst = isIllegal || ctrl.isEcall || ctrl.isEbreak
 
     r.valid           := true.B
-    r.done            := isTrapInst || ctrl.isMret || ctrl.isFence
+    r.done            := isTrapInst || ctrl.isMret || ctrl.isSret || ctrl.isFence || ctrl.isSfenceVma
     r.pc              := ifqE.pc
     r.pc4             := ifqE.pc4
     r.inst            := ifqE.inst
@@ -1114,10 +1143,13 @@ class OooCore(val cfg: CoreConfig) extends Module {
     r.isAmo           := ctrl.valid && (ctrl.amoOp =/= AmoOp.NONE)
     r.amoOp           := ctrl.amoOp
     r.isFence         := ctrl.valid && ctrl.isFence
+    r.isSfenceVma     := ctrl.valid && ctrl.isSfenceVma
+    r.isEcall         := ctrl.valid && ctrl.isEcall
     r.isTrap          := isTrapInst
     r.trapCause       := Mux(isIllegal, 2.U(32.W), Mux(ctrl.isEbreak, 3.U(32.W), 11.U(32.W)))
     r.trapVal         := Mux(isIllegal, ifqE.inst, Mux(ctrl.isEbreak, ifqE.pc, 0.U(32.W)))
     r.isMret          := ctrl.valid && ctrl.isMret
+    r.isSret          := ctrl.valid && ctrl.isSret
     r
   }
 
