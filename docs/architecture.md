@@ -81,3 +81,9 @@
   - `UartTx.scala`: Real 8N1 hardware UART transmitter with 16-byte TX FIFO and configurable baud divider (`clockHz / baudRate`, e.g., 434 for 50 MHz @ 115200 baud).
   - 2-FF external reset synchronizer and heartbeat/PASS/FAIL board LEDs.
 - Verified end-to-end via physical-pin 8N1 serial RX waveform decoding (`make test-fpga`) and Yosys synthesis (`make synth-fpga`).
+
+## Phase 8a: 4-Entry Store Buffer with Store-to-Load Forwarding (`StoreBuffer.scala`)
+- Sits between Core and `DCache` (`--sb on|off`):
+  - **0-Stall Store Absorption**: Cacheable stores (`>= 0x8000_0000`) enqueue into the 4-entry FIFO in 0 stall cycles while draining asynchronously into `DCache`.
+  - **Byte-Accurate Store-to-Load Forwarding**: Cacheable loads scan buffered stores oldest-to-newest; full-word matches forward in 0 stall cycles without touching `DCache`, non-conflicting loads bypass older buffered stores, and partial-byte overlaps drain cleanly first.
+  - **Strict Ordering**: Uncached MMIO (`< 0x8000_0000`) and `FENCE` drain the Store Buffer completely before proceeding.

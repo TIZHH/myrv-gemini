@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark smoke test test-rv32i exp-bp exp-cache exp-superscalar clean
+.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark smoke test test-rv32i exp-bp exp-cache exp-superscalar exp-sb clean
 
 all: sim
 
@@ -82,6 +82,9 @@ exp-cache:
 
 exp-superscalar:
 	python3 scripts/exp_superscalar.py
+
+exp-sb:
+	python3 scripts/exp_sb.py
 
 synth-fpga:
 	@mkdir -p $(BUILD_DIR)

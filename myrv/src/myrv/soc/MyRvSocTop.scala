@@ -2,7 +2,7 @@ package myrv.soc
 
 import chisel3._
 import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
-import myrv.cache.{DCache, ICache}
+import myrv.cache.{DCache, ICache, StoreBuffer}
 import myrv.config.CoreConfig
 import myrv.core.{DualIssueCore, MyRvCore}
 
@@ -58,25 +58,44 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
 
   val backDmem = Wire(new DMemBus)
 
+  // Optional 4-entry Store Buffer between Core and DCache/backing memory
+  val postSbDmem      = Wire(new DMemBus)
+  val postSbFlushReq  = Wire(Bool())
+  val postSbFlushDone = Wire(Bool())
+
+  if (cfg.enableStoreBuffer) {
+    val sb = Module(new StoreBuffer(entries = 4))
+    sb.io.cpu           <> coreDmem
+    sb.io.cpuFlushReq   := coreDcacheFlushReq
+    coreDcacheFlushDone := sb.io.cpuFlushDone
+    postSbDmem          <> sb.io.mem
+    postSbFlushReq      := sb.io.memFlushReq
+    sb.io.memFlushDone  := postSbFlushDone
+  } else {
+    postSbDmem          <> coreDmem
+    postSbFlushReq      := coreDcacheFlushReq
+    coreDcacheFlushDone := postSbFlushDone
+  }
+
   if (cfg.cache.enabled) {
     val icache = Module(new ICache(cfg.cache))
     val dcache = Module(new DCache(cfg.cache))
 
-    icache.io.cpu       <> coreImem
-    io.imem             <> icache.io.mem
-    dcache.io.cpu       <> coreDmem
-    dcache.io.flushReq  := coreDcacheFlushReq
-    coreDcacheFlushDone := dcache.io.flushDone
-    backDmem            <> dcache.io.mem
+    icache.io.cpu   <> coreImem
+    io.imem         <> icache.io.mem
+    dcache.io.cpu   <> postSbDmem
+    dcache.io.flushReq := postSbFlushReq
+    postSbFlushDone := dcache.io.flushDone
+    backDmem        <> dcache.io.mem
 
     coreIcacheMiss := icache.io.missPulse
     coreDcacheMiss := dcache.io.missPulse
   } else {
-    io.imem             <> coreImem
-    backDmem            <> coreDmem
-    coreDcacheFlushDone := true.B
-    coreIcacheMiss      := false.B
-    coreDcacheMiss      := false.B
+    io.imem         <> coreImem
+    backDmem        <> postSbDmem
+    postSbFlushDone := true.B
+    coreIcacheMiss  := false.B
+    coreDcacheMiss  := false.B
   }
 
   // Decode backing DMem bus: 0x0200_xxxx -> on-chip CLINT; everything else -> external io.dmem

@@ -13,6 +13,7 @@ object EmitVerilog extends App {
   var bpMode: BranchPredictorMode = BranchPredictorMode.Tournament
   var phtEntries     = 512
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
+  var enableStoreBuffer = true
   var initHexFile    = ""
   var tohostAddr     = BigInt("80001000", 16)
   var uartDiv        = 434 // 50 MHz / 115200 baud
@@ -70,6 +71,15 @@ object EmitVerilog extends App {
             sys.exit(1)
         }
         i += 2
+      case "--sb" if i + 1 < args.length =>
+        args(i + 1) match {
+          case "on"  => enableStoreBuffer = true
+          case "off" => enableStoreBuffer = false
+          case other =>
+            System.err.println(s"Unknown --sb mode: $other (expected on|off)")
+            sys.exit(1)
+        }
+        i += 2
       case other =>
         System.err.println(s"Unknown argument: $other")
         sys.exit(1)
@@ -81,7 +91,8 @@ object EmitVerilog extends App {
     issueWidth = issueWidth,
     bpMode = bpMode,
     phtEntries = phtEntries,
-    cache = cacheCfg
+    cache = cacheCfg,
+    enableStoreBuffer = enableStoreBuffer
   )
 
   val firtoolOpts = Array(
