@@ -2,7 +2,9 @@
 
 A complete, step-by-step **RV32IMA** processor, **Sv32 MMU**, **FPGA SoC**, and **Operating System** lab written in **Chisel 6**, progressing from a bare project scaffold all the way to a **2-Wide Out-of-Order Execution Core (4.463 CoreMark/MHz, 1.995 IPC)** with **Dual-Slot Tournament Branch Prediction**, **Tomasulo RS + RAT + 16-ROB + OoO LSQ**, **Store Buffer**, **4 KB 2-Way BRAM I$/D$ + Next-Line Hardware Prefetcher**, **RV32A Atomics**, **M/S/U Privilege Modes**, **Sv32 MMU (I/D-TLB + 2-Level Hardware PTW)**, **Preemptive Multitasking RTOS (`MyRvRTOS`)**, and **Virtual-Memory Multi-Process OS (`MyRvOS`)**.
 
-Every stage is committed cleanly so you can learn by reading `git log`, `git diff`, and GTKWave waveforms. See [docs/study_guide.md](docs/study_guide.md) for the complete Chinese study guide and measured experiment tables.
+Every stage is committed cleanly so you can learn by reading `git log`, `git diff`, and GTKWave waveforms:
+- **Sequential Study Curriculum (Recommended)**: Start with [learn/README.md](learn/README.md) (`00_scala_chisel_and_tools.md` → `15_phase11_msu_sv32_mmu_and_vm_os.md`), which introduces Scala/Chisel syntax & toolchain first, then pairs computer-architecture/OS theory with exact project implementation for every commit.
+- **Measured Benchmarks & Experiment Logs**: See [docs/study_guide.md](docs/study_guide.md) for the complete experiment tables and design notes.
 
 ## Evolution Roadmap (Phase 0 → Phase 11)
 1. **Phase 0**: Chisel 6 + Mill 1.4 scaffold, Verilator C++ harness (FST, UART, `tohost`, latency model), Spike DiffTest, Yosys check.
