@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga smoke test test-rv32i exp-bp exp-cache exp-superscalar clean
+.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark smoke test test-rv32i exp-bp exp-cache exp-superscalar clean
 
 all: sim
 
@@ -59,6 +59,20 @@ test-rv32i: sim
 
 test: sim
 	python3 scripts/run_tests.py --suite all --march rv32im_zicsr --mem-latency $(MEM_LATENCY) --show-uart
+
+coremark: sim
+	@mkdir -p $(SW_BUILD_DIR)/coremark
+	$(RISCV_GCC) -march=rv32im_zicsr -mabi=ilp32 -O2 -funroll-loops -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -Isw/apps/coremark -T sw/common/link.ld \
+		sw/common/crt0.S sw/common/runtime.c \
+		sw/apps/coremark/core_list_join.c sw/apps/coremark/core_main.c \
+		sw/apps/coremark/core_matrix.c sw/apps/coremark/core_state.c \
+		sw/apps/coremark/core_util.c sw/apps/coremark/core_portme.c \
+		-lgcc -o $(SW_BUILD_DIR)/coremark/coremark.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/coremark/coremark.elf $(SW_BUILD_DIR)/coremark/coremark.bin
+	@TOHOST=$$($(RISCV_NM) $(SW_BUILD_DIR)/coremark/coremark.elf | awk '$$3=="tohost"{print "0x"$$1}'); \
+	$(SIM_BIN) --bin $(SW_BUILD_DIR)/coremark/coremark.bin --tohost-addr $$TOHOST \
+		--mem-latency $(MEM_LATENCY) --max-cycles 10000000
 
 exp-bp:
 	python3 scripts/exp_bp.py
