@@ -151,7 +151,8 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   val idIsCondBranch = (idCtrl.brType =/= BrType.NONE) &&
     (idCtrl.brType =/= BrType.JAL) && (idCtrl.brType =/= BrType.JALR)
   val idUsesRs1 = (idCtrl.op1Sel === Op1Sel.RS1) || idIsCondBranch || (idCtrl.brType === BrType.JALR)
-  val idUsesRs2 = (idCtrl.op2Sel === Op2Sel.RS2) || idCtrl.memWrite || idIsCondBranch
+  val idUsesRs2 = (idCtrl.op2Sel === Op2Sel.RS2) || idCtrl.memWrite || idIsCondBranch ||
+    ((idCtrl.amoOp =/= AmoOp.NONE) && (idCtrl.amoOp =/= AmoOp.LR))
 
   when(memStall || exStall) {
     when(idEx.valid) {
@@ -196,13 +197,13 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   hazard.io.idRs1Addr  := idRs1Addr
   hazard.io.idRs2Addr  := idRs2Addr
   hazard.io.exValid    := idEx.valid
-  hazard.io.exMemRead  := idEx.ctrl.memRead || isMulOp(idEx.ctrl.mduOp)
+  hazard.io.exMemRead  := idEx.ctrl.memRead || isMulOp(idEx.ctrl.mduOp) || (idEx.ctrl.amoOp =/= AmoOp.NONE)
   hazard.io.exRs1Addr  := idEx.rs1Addr
   hazard.io.exRs2Addr  := idEx.rs2Addr
   hazard.io.exRdAddr   := idEx.rdAddr
   hazard.io.memValid   := exMem.valid
   hazard.io.memRdWen   := exMem.ctrl.rdWen
-  hazard.io.memMemRead := exMem.ctrl.memRead || isMulOp(exMem.ctrl.mduOp)
+  hazard.io.memMemRead := exMem.ctrl.memRead || isMulOp(exMem.ctrl.mduOp) || (exMem.ctrl.amoOp =/= AmoOp.NONE)
   hazard.io.memRdAddr  := exMem.rdAddr
   hazard.io.wbValid    := memWb.valid
   hazard.io.wbRdWen    := memWb.rdWen
@@ -371,7 +372,7 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
   }
 
   // ============================================================
-  // Stage 4: MEM (Data Memory Access, Pipelined MUL Stage 2 & FENCE Flush)
+  // Stage 4: MEM (Data Memory Access, RV32A Atomics, MUL Stage 2 & FENCE Flush)
   // ============================================================
   val lsu = Module(new LsuAligner)
   lsu.io.addrOffset := exMem.aluOut(1, 0)
@@ -382,15 +383,35 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
 
   val memNeedAccess = exMem.valid && (exMem.ctrl.memRead || exMem.ctrl.memWrite)
   val memIsFence    = exMem.valid && exMem.ctrl.isFence
+  val memIsAmo      = exMem.valid && (exMem.ctrl.amoOp =/= AmoOp.NONE)
   val dmemPending   = RegInit(false.B)
 
-  io.dmem.reqValid := memNeedAccess && !dmemPending
-  io.dmem.reqWrite := exMem.ctrl.memWrite
+  // RV32A LR/SC reservation & AMO 2-phase write state
+  val lrValid    = RegInit(false.B)
+  val lrAddr     = RegInit(0.U(30.W))
+  val amoPhase2  = RegInit(false.B) // true during AMO*.W write phase
+  val amoOldReg  = RegInit(0.U(32.W))
+  val amoAlu     = Module(new AmoAlu)
+  amoAlu.io.op     := exMem.ctrl.amoOp
+  amoAlu.io.oldVal := amoOldReg
+  amoAlu.io.rs2Val := exMem.storeData
+
+  val memIsLr  = memIsAmo && (exMem.ctrl.amoOp === AmoOp.LR)
+  val memIsSc  = memIsAmo && (exMem.ctrl.amoOp === AmoOp.SC)
+  val memIsRmw = memIsAmo && !memIsLr && !memIsSc
+  val scOk     = lrValid && (lrAddr === exMem.aluOut(31, 2))
+  val amoNeedsBus = memIsLr || (memIsSc && scOk) || memIsRmw
+  val amoReqWrite = (memIsSc && scOk) || (memIsRmw && amoPhase2)
+
+  io.dmem.reqValid := (memNeedAccess || amoNeedsBus) && !dmemPending
+  io.dmem.reqWrite := Mux(memIsAmo, amoReqWrite, exMem.ctrl.memWrite)
   io.dmem.reqAddr  := Cat(exMem.aluOut(31, 2), 0.U(2.W))
-  io.dmem.reqWdata := lsu.io.busWdata
-  io.dmem.reqWmask := Mux(exMem.ctrl.memWrite, lsu.io.busWmask, 0.U)
+  io.dmem.reqWdata := Mux(memIsSc, exMem.storeData, Mux(memIsRmw, amoAlu.io.newVal, lsu.io.busWdata))
+  io.dmem.reqWmask := Mux(memIsAmo, Mux(amoReqWrite, "b1111".U(4.W), 0.U(4.W)), Mux(exMem.ctrl.memWrite, lsu.io.busWmask, 0.U))
 
   io.dcacheFlushReq := memIsFence
+
+  val dmemRespFire = (io.dmem.reqValid && io.dmem.reqReady && io.dmem.respValid) || (dmemPending && io.dmem.respValid)
 
   when(io.dmem.reqValid && io.dmem.reqReady && !io.dmem.respValid) {
     dmemPending := true.B
@@ -398,16 +419,65 @@ class MyRvCore(val cfg: CoreConfig) extends Module {
     dmemPending := false.B
   }
 
-  memStall := (memNeedAccess && !io.dmem.respValid) || (memIsFence && !io.dcacheFlushDone)
+  val amoDone = WireDefault(false.B)
+  val amoWbVal = WireDefault(0.U(32.W))
+  when(memIsLr) {
+    amoDone  := dmemRespFire
+    amoWbVal := io.dmem.respRdata
+    when(dmemRespFire) {
+      lrValid := true.B
+      lrAddr  := exMem.aluOut(31, 2)
+    }
+  }.elsewhen(memIsSc) {
+    when(!scOk) {
+      amoDone  := true.B
+      amoWbVal := 1.U(32.W)
+      lrValid  := false.B
+    }.otherwise {
+      amoDone  := dmemRespFire
+      amoWbVal := 0.U(32.W)
+      when(dmemRespFire) {
+        lrValid := false.B
+      }
+    }
+  }.elsewhen(memIsRmw) {
+    when(!amoPhase2) {
+      when(dmemRespFire) {
+        amoOldReg := io.dmem.respRdata
+        amoPhase2 := true.B
+      }
+    }.otherwise {
+      amoDone  := dmemRespFire
+      amoWbVal := amoOldReg
+      when(dmemRespFire) {
+        amoPhase2 := false.B
+        when(lrValid && (lrAddr === exMem.aluOut(31, 2))) {
+          lrValid := false.B
+        }
+      }
+    }
+  }
+
+  when((exTrapAny || exMret) && !memStall && !exStall) {
+    lrValid := false.B
+  }.elsewhen(exMem.valid && exMem.ctrl.memWrite && dmemRespFire && lrValid && (exMem.aluOut(31, 2) === lrAddr)) {
+    lrValid := false.B
+  }
+
+  memStall := (memNeedAccess && !io.dmem.respValid) || (memIsAmo && !amoDone) || (memIsFence && !io.dcacheFlushDone)
 
   val memWbData = Mux(
     memIsMul,
     mulPipe.io.memOut,
-    MuxLookup(exMem.ctrl.wbSrc, exMem.aluOut)(
-      Seq(
-        WbSrc.ALU -> exMem.aluOut,
-        WbSrc.MEM -> lsu.io.loadData,
-        WbSrc.PC4 -> exMem.pc4
+    Mux(
+      memIsAmo,
+      amoWbVal,
+      MuxLookup(exMem.ctrl.wbSrc, exMem.aluOut)(
+        Seq(
+          WbSrc.ALU -> exMem.aluOut,
+          WbSrc.MEM -> lsu.io.loadData,
+          WbSrc.PC4 -> exMem.pc4
+        )
       )
     )
   )

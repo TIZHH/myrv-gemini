@@ -130,8 +130,8 @@ def run_one(
 
 def main():
     ap = argparse.ArgumentParser(description="Run MyRV regression tests")
-    ap.add_argument("--suite", choices=["rv32i", "pipeline", "rv32m", "priv", "apps", "bench", "all"], default="all")
-    ap.add_argument("--march", default="rv32im_zicsr")
+    ap.add_argument("--suite", choices=["rv32i", "pipeline", "rv32m", "rv32a", "priv", "apps", "bench", "all"], default="all")
+    ap.add_argument("--march", default="rv32ima_zicsr")
     ap.add_argument("--mem-latency", type=int, default=0)
     ap.add_argument("--no-difftest", action="store_true")
     ap.add_argument("--trace", action="store_true")
@@ -160,6 +160,8 @@ def main():
         add_asm_dir("pipeline")
     if args.suite in ("rv32m", "all"):
         add_asm_dir("rv32m")
+    if args.suite in ("rv32a", "all"):
+        add_asm_dir("rv32a")
     if args.suite in ("priv", "all"):
         add_asm_dir("priv")
         d = apps_root / "timer_irq"

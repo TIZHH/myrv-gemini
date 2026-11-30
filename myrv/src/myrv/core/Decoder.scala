@@ -94,6 +94,19 @@ class Decoder extends Module {
     CSRRSI -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.RS,   Y, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
     CSRRCI -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.RC,   Y, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
 
+    // RV32A Atomics (immType=NONE -> imm=0 -> aluOut = rs1 + 0 = effective address)
+    LR_W      -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    SC_W      -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOSWAP_W -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOADD_W  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOXOR_W  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOAND_W  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOOR_W   -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOMIN_W  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOMAX_W  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOMINU_W -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+    AMOMAXU_W -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.RS1,  Op2Sel.IMM, WbSrc.ALU, Y, N, N, MemWidth.WORD, N, BrType.NONE),
+
     // Fence & System
     FENCE  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
     ECALL  -> List(Y, AluOp.ADD,    MduOp.NONE,   CsrOp.NONE, N, ImmType.NONE, Op1Sel.ZERO, Op2Sel.IMM, WbSrc.ALU, N, N, N, MemWidth.WORD, N, BrType.NONE),
@@ -108,6 +121,26 @@ class Decoder extends Module {
   io.ctrl.mduOp    := MduOp.safe(decoded(2).asUInt)._1
   io.ctrl.csrOp    := CsrOp.safe(decoded(3).asUInt)._1
   io.ctrl.csrImm   := decoded(4).asTypeOf(Bool())
+  val isAmoInst    = io.ctrl.valid && (io.inst(6, 0) === "b0101111".U) && (io.inst(14, 12) === "b010".U)
+  io.ctrl.amoOp    := Mux(
+    isAmoInst,
+    MuxLookup(io.inst(31, 27), AmoOp.NONE)(
+      Seq(
+        "b00010".U -> AmoOp.LR,
+        "b00011".U -> AmoOp.SC,
+        "b00001".U -> AmoOp.SWAP,
+        "b00000".U -> AmoOp.ADD,
+        "b00100".U -> AmoOp.XOR,
+        "b01100".U -> AmoOp.AND,
+        "b01000".U -> AmoOp.OR,
+        "b10000".U -> AmoOp.MIN,
+        "b10100".U -> AmoOp.MAX,
+        "b11000".U -> AmoOp.MINU,
+        "b11100".U -> AmoOp.MAXU
+      )
+    ),
+    AmoOp.NONE
+  )
   io.ctrl.immType  := ImmType.safe(decoded(5).asUInt)._1
   io.ctrl.op1Sel   := Op1Sel.safe(decoded(6).asUInt)._1
   io.ctrl.op2Sel   := Op2Sel.safe(decoded(7).asUInt)._1

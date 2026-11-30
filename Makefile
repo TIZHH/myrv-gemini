@@ -58,7 +58,7 @@ test-rv32i: sim
 	python3 scripts/run_tests.py --suite apps     --march rv32i --mem-latency $(MEM_LATENCY) --show-uart
 
 test: sim
-	python3 scripts/run_tests.py --suite all --march rv32im_zicsr --mem-latency $(MEM_LATENCY) --show-uart
+	python3 scripts/run_tests.py --suite all --march rv32ima_zicsr --mem-latency $(MEM_LATENCY) --show-uart
 
 coremark: sim
 	@mkdir -p $(SW_BUILD_DIR)/coremark

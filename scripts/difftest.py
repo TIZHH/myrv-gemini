@@ -112,7 +112,7 @@ def main():
     ap = argparse.ArgumentParser(description="Spike vs MyRV DiffTest")
     ap.add_argument("--elf", required=True, help="Compiled RISC-V ELF file")
     ap.add_argument("--dut-log", required=True, help="DUT commit trace log from sim_main")
-    ap.add_argument("--isa", default="rv32im_zicsr", help="Spike ISA string")
+    ap.add_argument("--isa", default="rv32ima_zicsr", help="Spike ISA string")
     ap.add_argument("--ignore-pmu-csr", action="store_true",
                     help="Ignore rd wdata differences for cycle/perf CSR reads")
     args = ap.parse_args()

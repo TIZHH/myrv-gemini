@@ -54,7 +54,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   private def usesRs2(c: CtrlSignals): Bool = {
     val isCondBr = (c.brType =/= BrType.NONE) && (c.brType =/= BrType.JAL) && (c.brType =/= BrType.JALR)
-    (c.op2Sel === Op2Sel.RS2) || c.memWrite || isCondBr
+    val amoUsesRs2 = (c.amoOp =/= AmoOp.NONE) && (c.amoOp =/= AmoOp.LR)
+    (c.op2Sel === Op2Sel.RS2) || c.memWrite || isCondBr || amoUsesRs2
   }
 
   val bpu = Module(new Bpu(cfg, dualQuery = true))
@@ -113,6 +114,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val csrImm          = Bool()
     val csrAddr         = UInt(12.W)
     val csrRs1Addr      = UInt(5.W)
+    val isAmo           = Bool()
+    val amoOp           = AmoOp()
     val isFence         = Bool()
     val isTrap          = Bool()
     val trapCause       = UInt(32.W)
@@ -201,6 +204,17 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val csrPendTag   = RegInit(0.U(RobTagBits.W))
   val csrPendVal   = RegInit(0.U(32.W))
 
+  // Dedicated 1-entry RV32A Atomic operand tracker & LR/SC reservation register
+  val amoPendValid = RegInit(false.B)
+  val amoS1Rdy     = RegInit(false.B)
+  val amoS1Tag     = RegInit(0.U(RobTagBits.W))
+  val amoS1Val     = RegInit(0.U(32.W))
+  val amoS2Rdy     = RegInit(false.B)
+  val amoS2Tag     = RegInit(0.U(RobTagBits.W))
+  val amoS2Val     = RegInit(0.U(32.W))
+  val lrValid      = RegInit(false.B)
+  val lrAddr       = RegInit(0.U(30.W))
+
   // Global ROB-head rollback signals (forward declarations)
   val robFlush   = Wire(Bool())
   val robFlushPc = Wire(UInt(32.W))
@@ -218,8 +232,9 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val cdb2Tag   = Wire(UInt(RobTagBits.W))
   val cdb2Val   = Wire(UInt(32.W))
 
-  // Forward declarations for CSR commit wakeup (CSRs execute at ROB head, not on CDB0..2)
+  // Forward declarations for serializing ROB-head commit wakeups (CSR & RV32A AMO/LR/SC)
   val commit0Csr = Wire(Bool())
+  val commit0Amo = Wire(Bool())
   val commit0Val = Wire(UInt(32.W))
 
   // ============================================================
@@ -336,7 +351,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
 
   // Classify dispatch destinations
   def isSerial(c: CtrlSignals): Bool =
-    !c.valid || (c.csrOp =/= CsrOp.NONE) || c.isFence || c.isEcall || c.isEbreak || c.isMret
+    !c.valid || (c.csrOp =/= CsrOp.NONE) || (c.amoOp =/= AmoOp.NONE) || c.isFence || c.isEcall || c.isEbreak || c.isMret
 
   def isMem(c: CtrlSignals): Bool = c.valid && (c.memRead || c.memWrite)
   def isMdu(c: CtrlSignals): Bool = c.valid && (c.mduOp =/= MduOp.NONE)
@@ -373,7 +388,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val d0HasRs = Mux(
     d0Alu,
     aluHasFree0,
-    Mux(d0Mdu, mduHasFree0, Mux(d0Mem, lsqFree >= 1.U, !csrPendValid))
+    Mux(d0Mdu, mduHasFree0, Mux(d0Mem, lsqFree >= 1.U, !csrPendValid && !amoPendValid))
   )
 
   val d0Valid = !robFlush && (ifqCount >= 1.U) && (robFree >= 1.U) && d0HasRs
@@ -399,10 +414,10 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val hitCdb0  = cdb0Valid && (cdb0Tag === tag)
     val hitCdb1  = cdb1Valid && (cdb1Tag === tag)
     val hitCdb2  = cdb2Valid && (cdb2Tag === tag)
-    val hitCsr   = commit0Csr && (robHead === tag)
+    val hitSer   = (commit0Csr || commit0Amo) && (robHead === tag)
     val robDone  = rob(tag).done
 
-    val ready = isZero || !renamed || hitCdb0 || hitCdb1 || hitCdb2 || hitCsr || robDone
+    val ready = isZero || !renamed || hitCdb0 || hitCdb1 || hitCdb2 || hitSer || robDone
     val value = Mux(
       isZero,
       0.U(32.W),
@@ -412,7 +427,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
         Mux(
           hitCdb0,
           cdb0Val,
-          Mux(hitCdb1, cdb1Val, Mux(hitCdb2, cdb2Val, Mux(hitCsr, commit0Val, rob(tag).value)))
+          Mux(hitCdb1, cdb1Val, Mux(hitCdb2, cdb2Val, Mux(hitSer, commit0Val, rob(tag).value)))
         )
       )
     )
@@ -680,7 +695,24 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val loadFwdE    = lsq(loadFwdIdx)
   val loadFwdAddr = loadFwdE.s1Val + loadFwdE.imm
 
-  val anyLoadMem  = !commitStoreWant && (dmemState === DmemState.dIdle) && !anyLoadFwd && loadCandCanMem.asUInt.orR && !robFlush
+  // 4. ROB-Head RV32A Atomic Execution FSM (LR.W / SC.W / AMO*.W)
+  object AmoState extends ChiselEnum {
+    val aIdle, aReadWait, aWriteReq, aWriteWait = Value
+  }
+  val amoState  = RegInit(AmoState.aIdle)
+  val amoOldVal = RegInit(0.U(32.W))
+  val amoAlu    = Module(new AmoAlu)
+  amoAlu.io.op     := headRob.amoOp
+  amoAlu.io.oldVal := amoOldVal
+  amoAlu.io.rs2Val := amoS2Val
+
+  val headIsAmo = !robFlush && headRob.valid && headRob.isAmo && amoPendValid && amoS1Rdy && amoS2Rdy
+  val amoWordAddr = Cat(amoS1Val(31, 2), 0.U(2.W))
+  val amoDone = WireDefault(false.B)
+  val amoRes  = WireDefault(0.U(32.W))
+
+  val anyLoadMem  = !commitStoreWant && !headIsAmo && (amoState === AmoState.aIdle) &&
+    (dmemState === DmemState.dIdle) && !anyLoadFwd && loadCandCanMem.asUInt.orR && !robFlush
   val loadMemAge  = PriorityEncoder(loadCandCanMem.asUInt)
   val loadMemIdx  = lsqHead + loadMemAge
   val loadMemE    = lsq(loadMemIdx)
@@ -697,7 +729,93 @@ class OooCore(val cfg: CoreConfig) extends Module {
   io.dmem.reqWmask := 0.U
 
   when(dmemState === DmemState.dIdle) {
-    when(commitStoreWant) {
+    when(amoState =/= AmoState.aIdle) {
+      switch(amoState) {
+        is(AmoState.aReadWait) {
+          when(io.dmem.respValid) {
+            when(headRob.amoOp === AmoOp.LR) {
+              amoDone  := true.B
+              amoRes   := io.dmem.respRdata
+              lrValid  := true.B
+              lrAddr   := amoS1Val(31, 2)
+              amoState := AmoState.aIdle
+            }.otherwise {
+              amoOldVal := io.dmem.respRdata
+              amoState  := AmoState.aWriteReq
+            }
+          }
+        }
+        is(AmoState.aWriteReq) {
+          io.dmem.reqValid := true.B
+          io.dmem.reqWrite := true.B
+          io.dmem.reqAddr  := amoWordAddr
+          io.dmem.reqWdata := amoAlu.io.newVal
+          io.dmem.reqWmask := "b1111".U(4.W)
+          when(io.dmem.reqReady) {
+            when(lrValid && (lrAddr === amoS1Val(31, 2))) {
+              lrValid := false.B
+            }
+            when(io.dmem.respValid) {
+              amoDone  := true.B
+              amoRes   := amoOldVal
+              amoState := AmoState.aIdle
+            }.otherwise {
+              amoState := AmoState.aWriteWait
+            }
+          }
+        }
+        is(AmoState.aWriteWait) {
+          when(io.dmem.respValid) {
+            amoDone  := true.B
+            amoRes   := amoOldVal
+            amoState := AmoState.aIdle
+          }
+        }
+      }
+    }.elsewhen(headIsAmo) {
+      when(headRob.amoOp === AmoOp.SC) {
+        val scOk = lrValid && (lrAddr === amoS1Val(31, 2))
+        when(!scOk) {
+          amoDone := true.B
+          amoRes  := 1.U(32.W)
+          lrValid := false.B
+        }.otherwise {
+          io.dmem.reqValid := true.B
+          io.dmem.reqWrite := true.B
+          io.dmem.reqAddr  := amoWordAddr
+          io.dmem.reqWdata := amoS2Val
+          io.dmem.reqWmask := "b1111".U(4.W)
+          when(io.dmem.reqReady) {
+            lrValid := false.B
+            when(io.dmem.respValid) {
+              amoDone := true.B
+              amoRes  := 0.U(32.W)
+            }.otherwise {
+              amoOldVal := 0.U(32.W)
+              amoState  := AmoState.aWriteWait
+            }
+          }
+        }
+      }.otherwise {
+        // LR.W or AMO*.W phase 1: read word
+        io.dmem.reqValid := true.B
+        io.dmem.reqWrite := false.B
+        io.dmem.reqAddr  := amoWordAddr
+        when(io.dmem.reqReady && io.dmem.respValid) {
+          when(headRob.amoOp === AmoOp.LR) {
+            amoDone := true.B
+            amoRes  := io.dmem.respRdata
+            lrValid := true.B
+            lrAddr  := amoS1Val(31, 2)
+          }.otherwise {
+            amoOldVal := io.dmem.respRdata
+            amoState  := AmoState.aWriteReq
+          }
+        }.elsewhen(io.dmem.reqReady) {
+          amoState := AmoState.aReadWait
+        }
+      }
+    }.elsewhen(commitStoreWant) {
       io.dmem.reqValid := true.B
       io.dmem.reqWrite := true.B
       io.dmem.reqAddr  := Cat(headStoreAddr(31, 2), 0.U(2.W))
@@ -773,9 +891,9 @@ class OooCore(val cfg: CoreConfig) extends Module {
   val robHead1 = robHead + 1.U
   val headRob1 = rob(robHead1)
 
-  // Asynchronous CLINT Timer Interrupt taken precisely at ROB head when DMem is idle
+  // Asynchronous CLINT Timer Interrupt taken precisely at ROB head when DMem & AMO are idle
   val takeTimerIrq = headRob.valid && csrFile.io.timerIrqPending &&
-    !headRob.isTrap && !headRob.isMret && (dmemState === DmemState.dIdle)
+    !headRob.isTrap && !headRob.isMret && (dmemState === DmemState.dIdle) && (amoState === AmoState.aIdle)
 
   val headIsSyncTrap = headRob.valid && headRob.done && headRob.isTrap && !takeTimerIrq
   val headIsMret     = headRob.valid && headRob.done && headRob.isMret && !takeTimerIrq
@@ -786,23 +904,31 @@ class OooCore(val cfg: CoreConfig) extends Module {
   io.dcacheFlushReq := headIsFence && (dmemState === DmemState.dIdle)
 
   // Slot 0 commit conditions
-  val commit0Normal = headRob.valid && headRob.done && !headRob.isStore && !headRob.isCsr &&
+  val commit0Normal = headRob.valid && headRob.done && !headRob.isStore && !headRob.isCsr && !headRob.isAmo &&
     !headRob.isFence && !headRob.isTrap && !headRob.isMret && !takeTimerIrq
   val commit0Store  = headRob.valid && headRob.done && headRob.isStore && storeCommitDone && !takeTimerIrq
   val commit0Fence  = headIsFence && (dmemState === DmemState.dIdle) && io.dcacheFlushDone
   commit0Csr       := headIsCsr && (dmemState === DmemState.dIdle)
+  commit0Amo       := headIsAmo && amoDone && (dmemState === DmemState.dIdle)
   val commit0Mret   = headIsMret && (dmemState === DmemState.dIdle)
   val commit0Trap   = (headIsSyncTrap || takeTimerIrq) && (dmemState === DmemState.dIdle)
 
-  val commit0Retire = commit0Normal || commit0Store || commit0Fence || commit0Csr || commit0Mret
+  val commit0Retire = commit0Normal || commit0Store || commit0Fence || commit0Csr || commit0Amo || commit0Mret
   val commit0Any    = commit0Retire || commit0Trap
 
+  // Invalidate LR/SC reservation on trap, MRET, or matching store commit
+  when(commit0Trap || commit0Mret) {
+    lrValid := false.B
+  }.elsewhen(commit0Store && lrValid && (headStoreAddr(31, 2) === lrAddr)) {
+    lrValid := false.B
+  }
+
   // Slot 1 co-commits in the same cycle if Slot 0 was a clean non-redirecting commit
-  val slot0BlocksDual = headRob.isStore || headRob.isCsr || headRob.isFence ||
+  val slot0BlocksDual = headRob.isStore || headRob.isCsr || headRob.isAmo || headRob.isFence ||
     headRob.isTrap || headRob.isMret || headRob.mispred || takeTimerIrq
   val slot1Clean = headRob1.valid && headRob1.done && !headRob1.isStore &&
     !(headRob.isLoad && headRob1.isLoad) &&
-    !headRob1.isCsr && !headRob1.isFence && !headRob1.isTrap && !headRob1.isMret &&
+    !headRob1.isCsr && !headRob1.isAmo && !headRob1.isFence && !headRob1.isTrap && !headRob1.isMret &&
     !headRob1.mispred && !headRob1.isBranch
   val commit1Retire = commit0Normal && !slot0BlocksDual && slot1Clean
 
@@ -846,7 +972,7 @@ class OooCore(val cfg: CoreConfig) extends Module {
   bpu.io.updRasSp       := headRob.predRasSp
 
   // Architectural Register File dual writeback
-  commit0Val          := Mux(commit0Csr, csrFile.io.rdata, headRob.value)
+  commit0Val          := Mux(commit0Csr, csrFile.io.rdata, Mux(commit0Amo, amoRes, headRob.value))
   archRegs.io.wen0    := commit0Retire && headRob.rdWen
   archRegs.io.rdAddr0 := headRob.rdAddr
   archRegs.io.rdData0 := commit0Val
@@ -912,14 +1038,14 @@ class OooCore(val cfg: CoreConfig) extends Module {
     ifqCount := ifqCount + ifPushCnt - dispCnt
   }
 
-  // 2. CDB & CSR Commit Writeback into ROB, AluRs, MduRs, LSQ, CSR slot
+  // 2. CDB & Serial Commit Writeback into ROB, AluRs, MduRs, LSQ, CSR/AMO slots
   def snoopCdb(ready: Bool, tag: UInt, value: UInt): (Bool, UInt) = {
     val h0   = !ready && cdb0Valid && (cdb0Tag === tag)
     val h1   = !ready && cdb1Valid && (cdb1Tag === tag)
     val h2   = !ready && cdb2Valid && (cdb2Tag === tag)
-    val hCsr = !ready && commit0Csr && (robHead === tag)
-    val newRdy = ready || h0 || h1 || h2 || hCsr
-    val newVal = Mux(h0, cdb0Val, Mux(h1, cdb1Val, Mux(h2, cdb2Val, Mux(hCsr, commit0Val, value))))
+    val hSer = !ready && (commit0Csr || commit0Amo) && (robHead === tag)
+    val newRdy = ready || h0 || h1 || h2 || hSer
+    val newVal = Mux(h0, cdb0Val, Mux(h1, cdb1Val, Mux(h2, cdb2Val, Mux(hSer, commit0Val, value))))
     (newRdy, newVal)
   }
 
@@ -985,6 +1111,8 @@ class OooCore(val cfg: CoreConfig) extends Module {
     r.csrImm          := ctrl.csrImm
     r.csrAddr         := ifqE.inst(31, 20)
     r.csrRs1Addr      := rs1
+    r.isAmo           := ctrl.valid && (ctrl.amoOp =/= AmoOp.NONE)
+    r.amoOp           := ctrl.amoOp
     r.isFence         := ctrl.valid && ctrl.isFence
     r.isTrap          := isTrapInst
     r.trapCause       := Mux(isIllegal, 2.U(32.W), Mux(ctrl.isEbreak, 3.U(32.W), 11.U(32.W)))
@@ -1203,6 +1331,26 @@ class OooCore(val cfg: CoreConfig) extends Module {
     val (r1, v1) = snoopCdb(csrPendReady, csrPendTag, csrPendVal)
     csrPendReady := r1
     csrPendVal   := v1
+  }
+
+  // 9. Dedicated RV32A Atomic operand slot update
+  when(robFlush || commit0Amo) {
+    amoPendValid := false.B
+  }.elsewhen(d0Valid && ctrl0.valid && (ctrl0.amoOp =/= AmoOp.NONE)) {
+    amoPendValid := true.B
+    amoS1Rdy     := d0S1Rdy
+    amoS1Tag     := d0S1Tag
+    amoS1Val     := d0S1Val
+    amoS2Rdy     := (ctrl0.amoOp === AmoOp.LR) || d0S2Rdy
+    amoS2Tag     := d0S2Tag
+    amoS2Val     := d0S2Val
+  }.elsewhen(amoPendValid) {
+    val (r1, v1) = snoopCdb(amoS1Rdy, amoS1Tag, amoS1Val)
+    val (r2, v2) = snoopCdb(amoS2Rdy, amoS2Tag, amoS2Val)
+    amoS1Rdy := r1
+    amoS1Val := v1
+    amoS2Rdy := r2
+    amoS2Val := v2
   }
 
   // ============================================================
