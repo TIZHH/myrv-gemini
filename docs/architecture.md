@@ -103,3 +103,17 @@
   - Adds a 1-line **Next-Line Hardware Stream Buffer** that prefetches line `L + 1` in the background while the CPU executes from `SyncReadMem`.
   - Stream-buffer hit promotes the prefetched line into I-Cache in 1 cycle with zero backing-RAM miss; in-flight prefetch hits seamlessly merge into `sRefill`; unrelated misses cleanly drain any single in-flight word (`sDrainPf`).
 - `--cache 4k` (`128 sets × 2 ways × 16 B` = 4 KB BRAM-friendly I$/D$), reducing CoreMark I-Cache misses by 69% and D-Cache misses by 92% under 10-cycle RAM (`3.133 CoreMark/MHz`, 2.12× over 2-Wide In-Order baseline).
+
+## Phase 10: RV32A Atomics, Bidirectional UART & Preemptive RTOS (`AmoAlu.scala`, `sw/os/myrv_rtos/`)
+- **RV32A (`AmoAlu.scala`)**: Full `LR.W`/`SC.W` reservation tracking + all 9 `AMO*.W` operations (`SWAP/ADD/XOR/AND/OR/MIN/MAX/MINU/MAXU`) in both `OooCore` (serializing ROB-head FSM + wakeup) and `MyRvCore`, verified bit-for-bit against Spike (`rv32ima_zicsr`).
+- **Bidirectional NS16550 UART (`sim/sim_main.cpp`)**: Adds RX FIFO (`0x1000_0000` RBR + `0x1000_0005` LSR bit 0 DR) with `--uart-input` and `--interactive` live stdin console.
+- **`MyRvRTOS` (`make rtos`, `make rtos-interactive`)**: 4-task preemptive multitasking kernel using CLINT Timer IRQ round-robin switching, `ECALL` cooperative yield, `LR/SC` spinlocks, `AMOADD` counters, and an interactive shell (`help`, `ps`, `stats`, `quit`).
+
+## Phase 11: M/S/U Privilege Modes, Sv32 MMU & Virtual-Memory Multi-Process OS (`Sv32Mmu.scala`, `sw/os/myrv_vm_os/`)
+- **M/S/U Privilege Architecture (`CsrFile.scala`, `OooCore.scala`)**:
+  - Full M/S/U privilege levels (`priv = 3/1/0`), S-Mode CSRs (`sstatus`, `sie`, `stvec`, `scounteren`, `sscratch`, `sepc`, `scause`, `stval`, `sip`, `satp`), `medeleg`/`mideleg` delegation, `SRET`/`SFENCE.VMA`, and exact ROB-head privilege violation traps.
+- **Sv32 MMU (`Sv32Mmu.scala`)**:
+  - 0-cycle bypass in M-Mode or `satp.MODE == 0`.
+  - 8-entry I-TLB + 8-entry D-TLB (ASID & Global aware) + shared 2-level hardware Page Table Walker (4 MiB superpages & 4 KiB pages) reading PTEs coherently through `StoreBuffer + DCache`.
+  - Precise OoO Instruction/Load/Store Page Faults (`cause = 12/13/15`, exact `stval`) verified against Spike (`priv/test_sv32.S`).
+- **`MyRvOS` (`make vm-os`)**: M-Mode mini-SBI + S-Mode kernel (`sscratch` stack swap) running two isolated U-Mode processes at identical virtual address `0x0040_0000` (ASID 1 & 2) with syscalls and hardware `SIGSEGV` fault isolation — all 61,303 retired OS instructions matched Spike bit-for-bit!

@@ -1,8 +1,8 @@
-# MyRV-Gemini 逐 Commit 微架构学习指南与实验报告（Phase 0 → Phase 9）
+# MyRV-Gemini 逐 Commit 微架构学习指南与实验报告（Phase 0 → Phase 11）
 
-本项目从零开始，用 **Chisel 6 + Mill 1.4** 逐步演化出一颗完整的 **2-Wide 乱序执行（Tomasulo + RAT + 16-ROB + OoO LSQ + Dual-Slot Tournament BPU）RV32IM 处理器**，并配备 **Store Buffer 转发、4 KB 2-Way BRAM I$/D$、Next-Line 硬件流预取器、M-Mode 异常与 CLINT 定时中断、官方 EEMBC CoreMark 跑分套件、以及可综合独立 FPGA SoC（BRAM + 8N1 硬件 UART TX）**。
+本项目从零开始，用 **Chisel 6 + Mill 1.4** 逐步演化出一颗具备完整操作系统硬件能力的 **2-Wide 乱序执行 RV32IMA 处理器**（Tomasulo + RAT + 16-ROB + OoO LSQ + Dual-Slot Tournament BPU + **M/S/U 三特权级 + Sv32 MMU/TLB/硬件页表遍历器 PTW**），并配备 **Store Buffer 转发、4 KB 2-Way BRAM I$/D$、Next-Line 硬件流预取器、CLINT 定时中断、双向交互 UART、官方 EEMBC CoreMark、抢占式多任务 RTOS（`MyRvRTOS`）以及虚拟内存多进程操作系统（`MyRvOS`）**。
 
-全流程划分为 **16 个功能清晰的 Git Commit**，每一个阶段均可独立编译、导出 FST 波形、通过 **Spike 逐指令 DiffTest**、**官方 CoreMark CRC 校验** 以及 **Yosys 可综合性检查**。
+全流程划分为 **22 个功能清晰的 Git Commit**，每一个阶段均可独立编译、导出 FST 波形、通过 **Spike 逐指令 DiffTest**、**官方 CoreMark CRC 校验** 以及 **Yosys 可综合性检查**。
 
 ---
 
@@ -22,10 +22,11 @@ python3 scripts/run_tests.py --suite pipeline --march rv32im_zicsr --trace
 gtkwave sw/build/pipeline/test_hazards/test_hazards.fst
 ```
 
-> **GTKWave 乱序与存储子系统关键观察信号（Phase 8a–9）**：
-> - **乱序核心 (`MyRvSocTop.core`)**：`pc`、`ifqCount`、`d0Valid`/`d1Valid`、`robHead`/`robTail`/`robCount`、`ratValid_*`、`cdb0Valid/Tag/Val`、`cdb1Valid/Tag/Val`、`cdb2Valid/Tag/Val`、`commit0Retire`/`commit1Retire`、`robFlush`
+> **GTKWave 乱序、存储与虚拟内存关键观察信号（Phase 8a–11）**：
+> - **乱序核心 (`MyRvSocTop.core`)**：`pc`、`ifqCount`、`d0Valid`/`d1Valid`、`robHead`/`robTail`/`robCount`、`ratValid_*`、`cdb0/1/2`、`commit0Retire`/`commit1Retire`、`robFlush`、`lrValid`/`amoState`、`curPriv`
 > - **Store Buffer (`MyRvSocTop.storeBuf`)**：`count`、`head`、`tail`、`fullFwd`、`canBypass`、`drainReq`
 > - **I-Cache 预取器 (`MyRvSocTop.icache`)**：`state`、`pfActive`、`pfValid`、`pfLineAddr`、`pfCnt`
+> - **Sv32 MMU (`MyRvSocTop.mmu`)**：`translateEn`、`itlbHit`、`dtlbHit`、`ptwState`、`ptwVa`、`imemFaultResp`、`dmemFaultResp`
 
 ---
 
@@ -47,6 +48,11 @@ gtkwave sw/build/pipeline/test_hazards/test_hazards.fst
 | **Phase 8a** | `cd8fed2` | `StoreBuffer.scala`, `MyRvSocTop.scala`, `exp_sb.py` | 4 项写缓冲（0 周期吸收 Store、按字节精确 Store-to-Load Forwarding、MMIO/`FENCE` 严格保序） |
 | **Phase 8b** | `0d5b9b0` | `OooCore.scala`, `Bpu.scala` (Dual-Slot), `MulDivUnit.scala` (`flush`) | **2-Wide 乱序执行核心**：IFQ(8) + RAT(32) + ROB(16) + AluRS(6) + MduRS(2) + OoO LSQ(4) + 3 端口 CDB + Dual-Slot BPU + 1 周期 ROB 队头精确回滚，CoreMark 达 **4.463 CoreMark/MHz**（`ilp_bench` **1.995 IPC**） |
 | **Phase 9** | `4084169` | `ICache.scala` (Stream Prefetcher), `EmitVerilog.scala` (`--cache 4k`), `exp_ooo.py` | Next-Line 硬件流预取器（1 周期预取命中提升 + 在途合并）+ 4 KB 2-Way BRAM 缓存 + 全路线 A 一键对比脚本 `make exp-ooo`，10 周期主存 CoreMark 达 **3.133 CoreMark/MHz (2.12×)** |
+| **Phase 10a** | `34e1cfa` | `AmoAlu.scala`, `OooCore.scala`, `MyRvCore.scala`, `test_atomic.S` | **RV32A 原子扩展**：`LR.W`/`SC.W` 保留集 + 全部 9 条 `AMO*.W` 指令，顺序/乱序双核均通过 Spike DiffTest |
+| **Phase 10b** | `d8171f2` | `sim_main.cpp` (UART RX/交互终端), `sw/os/myrv_rtos/` (`trap.S`, `main.c`) | 双向 NS16550 UART + 抢占式多任务 RTOS（`MyRvRTOS`：CLINT 定时轮转 + `ECALL` 让权 + RV32A 自旋锁 + 交互式 Shell） |
+| **Phase 11a** | `6a17ab0` | `CsrFile.scala`, `OooCore.scala`, `test_priv_msu.S` | **M/S/U 三特权级**、完整 S-Mode CSR、`medeleg`/`mideleg` 异常委托、`SRET`/`SFENCE.VMA` 与运行时特权级越权检查 |
+| **Phase 11b** | `399711f` | `Sv32Mmu.scala`, `OooCore.scala`, `MyRvSocTop.scala`, `test_sv32.S` | **Sv32 硬件 MMU**：8 项 I-TLB + 8 项 D-TLB（支持 ASID/Global）+ 两级硬件页表遍历器 PTW（4 MiB 大页 + 4 KiB 页）+ 精确取指/读/写缺页异常（cause 12/13/15） |
+| **Phase 11c** | `8e11f68` | `sw/os/myrv_vm_os/` (`boot.S`, `kernel.c`) | **虚拟内存多进程操作系统 `MyRvOS`**：M-Mode Mini-SBI + S-Mode 内核（`sscratch` 栈切换）+ 双独立地址空间 U-Mode 进程（同处虚拟地址 `0x0040_0000`）+ 硬件 `SIGSEGV` 越权隔离，**61,303 条 OS 指令逐条通过 Spike DiffTest！** |
 
 ---
 
@@ -68,7 +74,9 @@ gtkwave sw/build/pipeline/test_hazards/test_hazards.fst
 | Phase 7 | 独立 FPGA SoC (`MyRvFpgaTop`, 2-Wide + BHT2 + 16KB BRAM + 8N1 UART) | 67,824 | `OnChipBram` (287+BRAM), `UartTx` (239+FIFO) |
 | Phase 8a | + 4-Entry `StoreBuffer` | 85,154 | `StoreBuffer` 仅 **3,064** 单元 |
 | Phase 8b | **2-Wide 乱序核心** (`OooCore` + Dual-Slot BPU + 1KB 2-Way + SB) | 161,839 | `OooCore` (74,455 本地) + Dual-Slot `Bpu` (50,153) |
-| Phase 9 | **旗舰配置** (`OooCore` + 4KB 2-Way I$/D$ + Prefetch + SB) | **177,119** | `ICache` (10,457+BRAM), `DCache` (12,562+BRAM)，100% 可综合 |
+| Phase 9 | 2-Wide 乱序 + 4KB 2-Way I$/D$ + Prefetch + SB | 177,119 | `ICache` (10,457+BRAM), `DCache` (12,562+BRAM) |
+| Phase 10a | + `RV32A` 原子扩展 (`AmoAlu` + LR/SC 保留集) | 180,472 | `AmoAlu` 仅 **859** 单元 |
+| Phase 11b | **全功能 OS 旗舰核** (+ M/S/U 特权级 + `Sv32Mmu` I/D-TLB & PTW) | **197,960** | `Sv32Mmu` 仅 **9,945** 单元，`CsrFile` 5,128 单元，100% Yosys 可综合 |
 
 ### 2. 路线 A 核心架构总对比（`make exp-ooo`，理想内存 `mem_latency = 0`）
 
@@ -103,10 +111,15 @@ gtkwave sw/build/pipeline/test_hazards/test_hazards.fst
 - **缓存与相联度（Phase 3b，`make exp-cache`）**：1 KB 冲突测试 `cache_bench` 在 Direct-Mapped 下发生 2,048 次颠簸（0.035 IPC），2-Way LRU 降至 **0 Miss（0.608 IPC，17.4× 提升）**。
 - **独立 FPGA SoC 物理引脚验证（Phase 7，`make test-fpga` & `make synth-fpga`）**：`MyRvFpgaTop` 从 1-bit `io_uartTx` 波形解码出全部 109 字节 `hello_c` 串口输出并点亮 `io_ledPass`。
 
+### 5. Phase 10–11 操作系统与虚拟内存实验验证
+- **抢占式多任务 RTOS（`make rtos` / `make rtos-interactive`）**：在 2-Wide 乱序 + 4 KB 缓存（`lat=10`）上实测完成 12 次 CLINT 定时抢占、28 次任务上下文切换、16 次 `RV32A` 原子操作，4 个并发任务（交互 Shell / 斐波那契计算 / 环形队列 / Idle）通过 `LR.W/SC.W` 自旋锁安全共享串口；使用 `make rtos-interactive` 可直接在终端键盘输入 `help`/`ps`/`stats`/`quit` 实时交互。
+- **虚拟内存多进程 OS（`make vm-os`）**：M-Mode Mini-SBI 引导 S-Mode 内核，为 `proc_a (PID 1, ASID 1)` 和 `proc_b (PID 2, ASID 2)` 构造两套独立的 Sv32 两级页表——两进程均在相同虚拟地址 `0x0040_0000` 运行并读写 `0x0040_1000` 互不干扰（`0xaaaa1111` vs `0xbbbb2222`）；`proc_b` 越权读取内核地址 `0x8000_0000` 被硬件 MMU 精准拦截为 Load Page Fault (`scause=13, stval=0x80000000`) 并被内核 `SIGSEGV` 杀死而不影响 `proc_a`。整套 OS 共 **61,303 条退休指令** 100% 逐指令匹配 Spike DiffTest！
+
 ---
 
-## 四、后续可选进阶方向（Track B & Track C）
+## 四、未来进一步扩展方向
 
-路线 A（高性能微架构：CoreMark + Store Buffer + 乱序执行 + 预取与 4KB 缓存）已全部完成！接下来可按兴趣选修：
-1. **路线 B — 系统级进化（可启动 FreeRTOS / Linux）**：扩展 **RV32IMAC**（A 原子扩展 + C 压缩指令）→ S/U 特权级 → **Sv32 MMU + TLB + 硬件页表遍历器 (PTW)** → 移植 FreeRTOS 多任务调度。
-2. **路线 C — 真实 FPGA 开发板烧录与外设生态**：为 `generated/fpga_synth/MyRvFpgaTop.sv` 补齐开发板引脚约束（`.xdc` / `.lpf` / `.cst`），加入 **UART RX**、GPIO、SPI Flash XIP，实现真实开发板串口交互跑 CoreMark！
+路线 A（乱序执行 + 缓存层次 + CoreMark）与路线 B（RV32IMA + M/S/U + Sv32 MMU + 多任务 RTOS + 虚拟内存多进程 OS）均已完整打通！后续可选进阶方向：
+1. **深度乱序升级（路线 A+）**：独立物理寄存器堆（PRF + FreeList）+ EX 早期分支恢复（Checkpoint）+ 非阻塞 MSHR D-Cache + TAGE 分支预测。
+2. **多核 SMP + MESI 缓存一致性（路线 C）**：双核监听一致性总线 + 共享 L2 Cache + 真多核原子锁验证。
+3. **真实 FPGA 上板交互（路线 D）**：为 `MyRvFpgaTop` 加入硬件 UART RX 与板级引脚约束，把 `MyRvRTOS` / `CoreMark` 烧录到真实开发板运行。
