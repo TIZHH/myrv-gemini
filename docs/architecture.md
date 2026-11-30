@@ -87,3 +87,19 @@
   - **0-Stall Store Absorption**: Cacheable stores (`>= 0x8000_0000`) enqueue into the 4-entry FIFO in 0 stall cycles while draining asynchronously into `DCache`.
   - **Byte-Accurate Store-to-Load Forwarding**: Cacheable loads scan buffered stores oldest-to-newest; full-word matches forward in 0 stall cycles without touching `DCache`, non-conflicting loads bypass older buffered stores, and partial-byte overlaps drain cleanly first.
   - **Strict Ordering**: Uncached MMIO (`< 0x8000_0000`) and `FENCE` drain the Store Buffer completely before proceeding.
+
+## Phase 8b: 2-Wide Out-of-Order Execution Core (`OooCore.scala`)
+- Selectable via `--ooo` (`CoreConfig.enableOoo = true`), sharing `MyRvSocTop`, `StoreBuffer`, `ICache`, `DCache`, and `Clint`:
+  - **Front-End**: 2-wide streaming fetch + **Dual-Slot Tournament BPU** (`Bpu(cfg, dualQuery = true)` predicting both `pc` and `pc+4`) + 8-entry Instruction Fetch Queue (IFQ).
+  - **Rename & Dispatch**: 32-entry Register Alias Table (RAT) + 16-entry Data-in-ROB Reorder Buffer (ROB), dispatching up to 2 instructions/cycle with intra-pair RAW rename bypass.
+  - **Out-of-Order Execution & 3-Port CDB**:
+    - 6-entry ALU/Branch RS feeding `Alu0 + BranchUnit` (`CDB0`) and `Alu1` (`CDB1`) in parallel.
+    - 2-entry MDU RS feeding 2-cycle `MUL` and flushable 32-cycle `DivUnit` (`CDB2`).
+    - 4-entry Out-of-Order Load/Store Queue (LSQ) with byte-accurate store-to-load forwarding and in-order store commit at ROB head.
+  - **Commit & Precise Recovery**: Up to 2 in-order commits/cycle to `DualRegFile` (`ALU+ALU`, `ALU+LOAD`, `LOAD+ALU`, `BR+ALU`), CSR commit wakeup broadcast, and 1-cycle precise ROB-head rollback for branch mispredicts, synchronous traps, `MRET`, and CLINT timer IRQs.
+
+## Phase 9: Next-Line I-Cache Stream Prefetcher & 4 KB Cache (`ICache.scala`, `exp_ooo.py`)
+- `ICache.scala` (`--prefetch on|off`):
+  - Adds a 1-line **Next-Line Hardware Stream Buffer** that prefetches line `L + 1` in the background while the CPU executes from `SyncReadMem`.
+  - Stream-buffer hit promotes the prefetched line into I-Cache in 1 cycle with zero backing-RAM miss; in-flight prefetch hits seamlessly merge into `sRefill`; unrelated misses cleanly drain any single in-flight word (`sDrainPf`).
+- `--cache 4k` (`128 sets × 2 ways × 16 B` = 4 KB BRAM-friendly I$/D$), reducing CoreMark I-Cache misses by 69% and D-Cache misses by 92% under 10-cycle RAM (`3.133 CoreMark/MHz`, 2.12× over 2-Wide In-Order baseline).
