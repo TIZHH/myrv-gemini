@@ -130,3 +130,8 @@ sys_yield:
 tohost:
     .word 0
     .word 0
+.align 6
+.global fromhost
+fromhost:
+    .word 0
+    .word 0

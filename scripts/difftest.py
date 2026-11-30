@@ -130,7 +130,7 @@ def main():
             f"--log={spike_log}",
             args.elf,
         ]
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30)
         if res.returncode != 0:
             print(f"[difftest] Spike exited with code {res.returncode}: {res.stderr}", file=sys.stderr)
             sys.exit(1)
