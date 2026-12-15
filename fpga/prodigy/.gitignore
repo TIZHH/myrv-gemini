@@ -1,0 +1,7 @@
+/obj_board/
+/results/
+/.Xil/
+/prodigy_LED*_LED*.xdc
+*.jou
+*.str
+*.pb
