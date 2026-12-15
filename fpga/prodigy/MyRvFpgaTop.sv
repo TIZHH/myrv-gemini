@@ -16362,9 +16362,9 @@ module OnChipBram(
      rmwWmask[2] ? rmwWdata[23:16] : _mem_ext_R1_data[23:16],
      rmwWmask[1] ? rmwWdata[15:8] : _mem_ext_R1_data[15:8],
      rmwWmask[0] ? rmwWdata[7:0] : _mem_ext_R1_data[7:0]};
-  wire        _GEN_0 = rmwFullAdr == 32'h80000580 & (|merged);
+  wire        _GEN_0 = rmwFullAdr == 32'h80000600 & (|merged);
   wire        _GEN_1 = merged == 32'h1;
-  wire        _GEN_2 = io_dmem_reqAddr[31:2] == 30'h20000160 & (|io_dmem_reqWdata);
+  wire        _GEN_2 = io_dmem_reqAddr[31:2] == 30'h20000180 & (|io_dmem_reqWdata);
   wire        _GEN_3 = io_dmem_reqWdata == 32'h1;
   wire        _GEN_4 = ~io_dmem_reqWrite | isFullWr;
   always @(posedge clock) begin
@@ -16526,12 +16526,12 @@ module UartTx(
   wire        io_bus_reqReady_0 =
     ~(io_bus_reqWrite & ~(|(io_bus_reqAddr[3:0]))) | _fifo_io_enq_ready;
   reg  [1:0]  state;
-  reg  [8:0]  baudCnt;
+  reg  [9:0]  baudCnt;
   reg  [2:0]  bitIdx;
   reg  [7:0]  shiftReg;
   reg         txReg;
   wire        _GEN = state == 2'h1;
-  wire        _GEN_0 = baudCnt == 9'h0;
+  wire        _GEN_0 = baudCnt == 10'h0;
   wire        _GEN_1 = state == 2'h2;
   wire        _GEN_2 = _GEN_1 & _GEN_0;
   wire        _GEN_3 = io_bus_reqValid & io_bus_reqReady_0;
@@ -16540,7 +16540,7 @@ module UartTx(
       respValidReg <= 1'h0;
       respDataReg <= 32'h0;
       state <= 2'h0;
-      baudCnt <= 9'h0;
+      baudCnt <= 10'h0;
       bitIdx <= 3'h0;
       shiftReg <= 8'h0;
       txReg <= 1'h1;
@@ -16556,11 +16556,11 @@ module UartTx(
         if (_GEN) begin
           if (_GEN_0) begin
             state <= 2'h2;
-            baudCnt <= 9'h1B1;
+            baudCnt <= 10'h363;
             bitIdx <= 3'h0;
           end
           else
-            baudCnt <= baudCnt - 9'h1;
+            baudCnt <= baudCnt - 10'h1;
           txReg <= _GEN_0 & shiftReg[0];
         end
         else begin
@@ -16568,9 +16568,9 @@ module UartTx(
             if (_GEN_0 & (&bitIdx))
               state <= 2'h3;
             if (_GEN_0)
-              baudCnt <= 9'h1B1;
+              baudCnt <= 10'h363;
             else
-              baudCnt <= baudCnt - 9'h1;
+              baudCnt <= baudCnt - 10'h1;
             txReg <= _GEN_0 ? (&bitIdx) | shiftReg[1] : shiftReg[0];
           end
           else begin
@@ -16579,7 +16579,7 @@ module UartTx(
             if (~(&state) | _GEN_0) begin
             end
             else
-              baudCnt <= baudCnt - 9'h1;
+              baudCnt <= baudCnt - 10'h1;
             txReg <= (&state) | txReg;
           end
           if (~_GEN_2 | (&bitIdx)) begin
@@ -16595,7 +16595,7 @@ module UartTx(
       else begin
         if (_fifo_io_deq_valid) begin
           state <= 2'h1;
-          baudCnt <= 9'h1B1;
+          baudCnt <= 10'h363;
           shiftReg <= _fifo_io_deq_bits;
         end
         txReg <= ~_fifo_io_deq_valid;

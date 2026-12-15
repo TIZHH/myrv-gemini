@@ -1,23 +1,42 @@
-cd [file dirname [file normalize [info script]]]
-set parts [get_parts -quiet xcvu440-flga2892-*]
-if {$argc != 3 || [lsearch -exact $parts [lindex $argv 0]] < 0} {
-    puts "Installed candidates: $parts"
-    error "Use -tclargs PART J5_INDICATOR J8_INDICATOR. See README.md."
+# Run with vivado -mode batch -source fpga/prodigy/build.tcl
+# Optional: -tclargs gui creates just the project, ready for the GUI.
+set src [file dirname [file normalize [info script]]]
+set part xcvu440-flga2892-2-e
+if {$argc > 1 || ($argc == 1 && [lindex $argv 0] ne "gui")} {
+    error "Expected no arguments or -tclargs gui"
 }
-if {![file exists hello.mem] || [file size hello.mem] == 0} {error "Missing firmware"}
-set part [lindex $argv 0]
-source led_pins.tcl
-set xdc [make_led_xdc [lindex $argv 1] [lindex $argv 2]]
-set out [file normalize [file join results $part [file rootname $xdc] [clock seconds]]]
-file mkdir $out
-read_verilog -sv {MyRvFpgaTop.sv ProdigyTop.sv}
-read_xdc $xdc
-synth_design -top ProdigyTop -part $part -verilog_define ENABLE_INITIAL_MEM_=1
+if {![llength [get_parts -quiet $part]]} {error "Install Vivado device support for $part"}
+set mem [file join $src hello.mem]
+set f [open $mem r]
+set words [split [string trim [read $f]] \n]
+close $f
+if {[llength $words] != 4096 || [lsearch -not -regexp $words {^[[:xdigit:]]{8}\r?$}] >= 0} {
+    error "Expected 4096 32-bit words in $mem"
+}
+set out [file join $src results [clock format [clock seconds] -format %Y%m%d-%H%M%S]-[pid]]
+create_project myrv $out -part $part
+add_files -norecurse [list [file join $src MyRvFpgaTop.sv] [file join $src ProdigyTop.sv] $mem]
+set_property file_type {Memory Initialization Files} [get_files hello.mem]
+set_property top ProdigyTop [get_filesets sources_1]
+set_property verilog_define {ENABLE_INITIAL_MEM_=1} [get_filesets sources_1]
+add_files -fileset constrs_1 -norecurse [file join $src prodigy.xdc]
+update_compile_order -fileset sources_1
+puts "PROJECT: [file join $out myrv.xpr]"
+if {$argc == 1} {return}
+
+proc run_to_completion {name args} {
+    launch_runs $name -jobs 4 {*}$args
+    wait_on_run $name
+    set status [get_property STATUS [get_runs $name]]
+    if {![string match {*Complete*} $status] || [get_property PROGRESS [get_runs $name]] ne "100%"} {
+        error "$name failed: $status. See [get_property DIRECTORY [get_runs $name]]/runme.log"
+    }
+}
+run_to_completion synth_1
+run_to_completion impl_1 -to_step route_design
+open_run impl_1
+report_clocks -file $out/clocks.rpt
 report_utilization -file $out/utilization.rpt
-opt_design
-place_design
-route_design
-write_checkpoint -force $out/routed.dcp
 report_route_status -file $out/route.rpt
 report_timing_summary -report_unconstrained -file $out/timing.rpt
 report_drc -file $out/drc.rpt
@@ -26,5 +45,5 @@ foreach kind {min max} {
     set worst [get_timing_paths -delay_type $kind -max_paths 1]
     if {![llength $worst] || [get_property SLACK $worst] < 0} {error "Check $kind timing in $out/timing.rpt"}
 }
-write_bitstream -force $out/myrv.bit
-puts "Review reports before programming: $out"
+write_bitstream $out/myrv.bit
+puts "BITSTREAM: $out/myrv.bit"

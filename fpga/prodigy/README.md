@@ -1,16 +1,78 @@
-# MyRV cbf675d · Single VU 实体 LED 版
+# Phase 7 · Single VU 实体串口版
 
-本包独立使用，不能混入上一版的虚拟 IO 约束。CPU 和固件沿用 Phase 7 双发射、16 KiB BRAM 版本。无需外接 LED 和串口线。板载时钟仍需通过板卡管理软件设置。
+目标是用服务器从原来实测过的 B10 串口收到 `MyRV Phase7 OK`。输入和 CPU 都是 **100 MHz**，`IBUFDS → BUFG → MyRvFpgaTop`，无分频。UART 每位 868 个周期，约 115207 baud，接收端设置 115200 8N1、无流控。时钟约束要求 10 ns，能否达到需看本次 Vivado 布线后报告。
 
-1. 手册第 11 页图 1-2 找到 J5 与 J6 之间的 LED35～37。第 69 页表 5-15 给出它们的引脚。LED35 是心跳，LED36 是 PASS，LED37 是 FAIL。均为高电平亮。按 PCM P_SW4 再松开可重启。UART TX 引到 PCM P_J6.1，首次验证留空。
-2. 手册第 21、23 页说明上次保存的电压会恢复。先看 FPGA 模块上 J5、J8 电压指示灯，各记一个灯号。J5 的 LED19、20、21、22 分别对应 1.8、1.5、1.35、1.2 V。J8 的 LED31、32、33、34 顺序相同。如果看不清、没有唯一亮灯或为 1.35 V，先核对板卡管理界面和原厂约束，不要猜或随意改电压。
-3. 在本目录用 Vivado Tcl Console 执行 `source led_pins.tcl`，再执行 `make_led_xdc LED22 LED34`（只适合实际亮灯是 LED22 和 LED34 的情况，按 J5、J8 顺序替换）。脚本返回生成的 XDC 文件名，支持 1.2、1.5、1.8 V。此操作仅生成文件，不改变板卡电压。
-4. GUI 工程只加入 ProdigyTop.sv、MyRvFpgaTop.sv、hello.mem 和生成的一个 XDC。顶层 ProdigyTop，综合宏 ENABLE_INITIAL_MEM_=1。BoardTest.sv 只用于仿真。也可在本目录命令行直接运行 `vivado -mode batch -source build.tcl -tclargs PART LED22 LED34`，替换实际完整料号和两个指示灯号，脚本会自动生成 XDC。用 `get_parts xcvu440-flga2892-*` 查看候选，速度等级以实物资料为准。
-5. 检查 Vivado 日志中的固件读入、IO 电压、RAM、DRC、布线和时序报告。使用与板卡匹配的正常供电和散热，设置全局时钟第 4 对为板载 50 MHz，按原配置方式下载 bit，确认时钟读回。按下并释放 P_SW4。LED35 约每秒闪 3 次，正常情况下 LED36 亮、LED37 灭。LED1 只反映 FPGA 配置完成。不要拆散热器或探测芯片底部焊球。
+## 上板前核对
 
-未在 Vivado 或实际板卡验证。逻辑仿真可在解压目录执行以下命令。
+沿用原 `cpu_uart.xdc` 对应的 Single VU 机位和线缆，器件 `xcvu440-flga2892-2-e`。确认实物型号。Player Pro 选择板载第 6 对时钟，设为 100 MHz，检查读回。XDC 只约束时序，无法设置板载时钟发生器。
+
+| 顶层端口 | 引脚 | 实物 |
+|---|---|---|
+| clk_p / clk_n | Y47 / Y48 | CLK6 LVDS，手册第 26 页 |
+| uart_tx | B10 | J1 的 H28，手册第 33 页，沿用已验证的串口适配电路 |
+| rstn_fpga | AM41 | 实体 SW2，按下复位，松开启动 |
+| led | BC54 | 实体 LED36，自检通过并发送完成后亮，保持到复位 |
+
+B10、AM41、BC54 的 XDC 沿用 LVCMOS18。确认 VCC_J1、VCC_J4、VCC_J5 均为 1.8 V（第 23 页 LED3、LED15、LED19），不匹配时先核对原机位配置。B10 没有直接连到板载 J14 或 P_J6。服务器必须能访问原串口接收设备，仅接 JTAG 不提供此串口。不要把 RS-232 电平直接接到 FPGA IO。
+
+## 路线 A · Vivado 命令行
+
+在仓库根目录运行，服务器只需有对应器件支持和许可的 Vivado，无需重编固件。
 
 ```sh
-verilator --binary --timing -j 4 --top-module BoardTest --Mdir obj_board -DENABLE_INITIAL_MEM_ --Wno-WIDTH BoardTest.sv ProdigyTop.sv MyRvFpgaTop.sv
+cd fpga/prodigy
+vivado -mode batch -source build.tcl
+```
+
+每次在 `results/时间戳-进程号/` 创建独立工程。日志给出 `PROJECT` 和 `BITSTREAM` 路径。输出为 `myrv.xpr`、`myrv.bit` 和报告。脚本检查建立与保持时间并在负裕量时停止。若构建中断，查看当次运行的 `myrv.runs/*/runme.log`。不要下载旧目录中的 bit。脚本不自动给板卡编程。
+
+## 路线 B · Vivado GUI
+
+要在 GUI 中自己走完整流程，打开 Create Project → RTL Project，选一个新的可写目录。按下列清单添加文件。如果选择 Copy sources into project，后续 git pull 后也要重新导入新文件。
+
+1. Add Sources 添加 `ProdigyTop.sv`、`MyRvFpgaTop.sv` 和 `hello.mem`。确认前两者为 SystemVerilog，后者为 Memory Initialization Files。**不要添加 BoardTest.sv**，里面有仿真用的原语模型。
+2. Add Constraints 只添加 `prodigy.xdc`。选 Parts → `xcvu440-flga2892-2-e`。创建工程，将 `ProdigyTop` 设为 Top。
+3. 在 Vivado Tcl Console 执行 `set_property verilog_define {ENABLE_INITIAL_MEM_=1} [get_filesets sources_1]`。这会启用 `$readmemh("hello.mem", Memory)`，缺少它时 CPU 可能没有启动程序。
+4. Run Synthesis → Run Implementation → Open Implemented Design。检查下方报告后 Generate Bitstream。GUI 生成的文件通常是 `<工程名>.runs/impl_1/ProdigyTop.bit`。
+
+也可以在 `fpga/prodigy` 执行 `vivado -mode batch -source build.tcl -tclargs gui`，它只建工程。用 GUI 打开日志列出的 `myrv.xpr`，从第 4 步开始。
+
+## 两条路线的共同验收
+
+- 看综合日志，确认没有读不到 `hello.mem` 或丢弃初始化的警告。核对 IO、RAM 推断、时钟周期 10 ns、布线完成、无 DRC 错误、必要时序路径都已约束且 WNS/WHS ≥ 0。若 100 MHz 时序不满足，先处理关键路径，不能仅改 XDC 周期。
+- 沿用旧工程的 JTAG 下载流程。在 Vivado Hardware Manager 中 Open Target，确认目标 U1，Program Device 选本次 bit。复核板上 CLK6 后按下再松开 SW2。
+- 在连接串口适配器的 Linux 服务器执行以下命令。若运行 Vivado 和接串口的是不同主机，请在有串口的主机上执行接收操作。
+
+```sh
+ls -l /dev/serial/by-id/
+ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
+# 换成以前能收到 MYRV CPU UART OK 的那个设备
+PORT=/dev/ttyUSB0
+python3 check_uart.py "$PORT" --timeout 5
+echo $?
+```
+
+`check_uart.py` 只读，退出码 0 为收到 OK，1 为固件 FAIL，2 为未收到完整结果或设备错误。要持续观察可运行 `picocom -b 115200 --flow n "$PORT"`，按 Ctrl+A、Ctrl+X 退出。同一时间只开一个接收程序。打开终端后按下并松开 SW2，可以看到一次启动输出和随后约每 100 ms 一次的结果。
+
+```text
+[hello_c] MyRV RV32I bare-metal C test
+fib(20) = 6765
+sorted  = -100, -7, 0, 7, 13, 13, 42, 99
+[hello_c] OK!
+
+MyRV Phase7 OK
+```
+
+晚打开终端只看到重复结果是正常的。若 LED36 亮但无数据，优先检查原 B10 接收路径、设备号、串口占用和读权限。乱码时检查实际时钟和 115200 8N1。灯灭且无数据时核对 SW2、时钟、固件初始化和时序。收到旧的 `MYRV CPU UART OK` 说明需要检查下载的 bit 或串口设备。
+
+## 可选 · 从源码重建或仿真
+
+在 `fpga/prodigy` 执行 `bash regenerate.sh` 会覆盖本目录的 `MyRvFpgaTop.sv` 与 `hello.mem`。需要 Mill、RISC-V GCC 和 Python。固件用 `bram.ld` 限制在 16 KiB 内，调用现有 hello_c 自检，再写 tohost，持续重发同一结果。生成器同步提取 tohost 地址，两个文件要配套更新。
+
+```sh
+verilator --binary --timing -j 4 --top-module BoardTest --Mdir obj_board \
+  -DENABLE_INITIAL_MEM_ --Wno-WIDTH --Wno-TIMESCALEMOD BoardTest.sv ProdigyTop.sv MyRvFpgaTop.sv
 obj_board/VBoardTest
 ```
+
+仿真用 10 ns 时钟，从顶层 TX 按 115200 采样并校验文本、重发、复位与 LED。它无法验证 FPGA 时序、供电或服务器的实际接线。

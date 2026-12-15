@@ -1,6 +1,6 @@
 # MyRV-Gemini: Educational RV32IM Microarchitecture Lab in Chisel
 
-**Phase 7 实体 LED 上板分支** · 从仓库根目录进入 [fpga/prodigy](fpga/prodigy/README.md)。该目录包含预生成的 CPU RTL、固件、板级顶层和 Vivado 脚本。按实板 J5、J8 的供电生成 XDC。该版本已做 Verilator 仿真，尚未验证 Vivado 实现和实板运行。
+**Phase 7 实体串口上板分支** · [Vivado 批处理、GUI 和服务器串口验收](fpga/prodigy/README.md)。目标为 Single VU 的 CLK6 100 MHz 输入、B10 TX、SW2 和 LED36。预生成 RTL、固件和固定 XDC 已包含在仓库内。已做 Verilator 逻辑仿真，尚未验证 Vivado 实现和实板运行。
 
 A step-by-step **RV32IM + Zicsr PMU + Branch Prediction + I/D-Cache** processor implemented in **Chisel 6**, verified with **Verilator**, bit-for-bit **Spike DiffTest**, and **Yosys** synthesis checks.
 
