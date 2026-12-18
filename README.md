@@ -1,6 +1,6 @@
 # MyRV-Gemini: Educational RV32IM Microarchitecture Lab in Chisel
 
-**Phase 7 实体串口上板分支** · [Vivado 批处理、GUI 和服务器串口验收](fpga/prodigy/README.md)。目标为 Single VU 的 CLK6 100 MHz 输入、B10 TX、SW2 和 LED36。预生成 RTL、固件和固定 XDC 已包含在仓库内。已做 Verilator 逻辑仿真，尚未验证 Vivado 实现和实板运行。
+**Phase 7 实体串口上板分支** · Single VU 首次上板通过，Vivado 布线后 100 MHz 时序通过，服务器串口持续收到 `MyRV Phase7 OK`。见 [实板记录和复现步骤](fpga/prodigy/README.md)。
 
 A step-by-step **RV32IM + Zicsr PMU + Branch Prediction + I/D-Cache** processor implemented in **Chisel 6**, verified with **Verilator**, bit-for-bit **Spike DiffTest**, and **Yosys** synthesis checks.
 

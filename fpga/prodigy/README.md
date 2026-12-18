@@ -1,6 +1,14 @@
 # Phase 7 · Single VU 实体串口版
 
-目标是用服务器从原来实测过的 B10 串口收到 `MyRV Phase7 OK`。输入和 CPU 都是 **100 MHz**，`IBUFDS → BUFG → MyRvFpgaTop`，无分频。UART 每位 868 个周期，约 115207 baud，接收端设置 115200 8N1、无流控。时钟约束要求 10 ns，能否达到需看本次 Vivado 布线后报告。
+输入和 CPU 都是 **100 MHz**，`IBUFDS → BUFG → MyRvFpgaTop`，无分频。UART 每位 868 个周期，约 115207 baud，接收端设置 115200 8N1、无流控。
+
+## 首次实板通过
+
+- 验证版本为 `153a2d5`，运行在 S2C Single VU XCVU440 上。CPU 使用顺序双发射、两路组相联 I/D Cache 和 `bht2` 分支预测。
+- Vivado GUI 完成综合、布局布线和 bitstream 生成。实板操作者确认布线后 100 MHz（10 ns）时序通过。
+- JTAG 下载后，服务器通过 B10 实体串口持续收到 `MyRV Phase7 OK`。固件启动时执行一次 `hello_c` 自检，随后约每 100 ms 重发自检结果。
+
+本记录依据实板操作者反馈。具体时序裕量、原始报告和 bitstream 未归档到仓库。
 
 ## 上板前核对
 
