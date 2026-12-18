@@ -64,10 +64,11 @@ class OnChipBram(
 
   val dWordAddr  = io.dmem.reqAddr(addrBits + 1, 2)
   val isFullWr   = io.dmem.reqWrite && (io.dmem.reqWmask === "b1111".U)
-  val isSubWr    = io.dmem.reqWrite && (io.dmem.reqWmask =/= "b1111".U)
-  val doReadPort = (dState === DState.sIdle) && io.dmem.reqValid && (!io.dmem.reqWrite || isSubWr)
-
-  dReadData := mem.read(dWordAddr, doReadPort)
+  val doingRmw   = dState === DState.sRmw
+  // Both data-write paths share the same physical read/write port.
+  val dPortAddr  = Mux(doingRmw, rmwAddr, dWordAddr)
+  val dPortData  = Mux(doingRmw, mergeBytes(dReadData, rmwWdata, rmwWmask), io.dmem.reqWdata)
+  dReadData := mem.readWrite(dPortAddr, dPortData, doingRmw || io.dmem.reqValid, doingRmw || isFullWr)
 
   io.dmem.reqReady  := (dState === DState.sIdle)
   io.dmem.respValid := dRespValidReg
@@ -93,7 +94,6 @@ class OnChipBram(
         when(!io.dmem.reqWrite) {
           dRespValidReg := true.B
         }.elsewhen(isFullWr) {
-          mem.write(dWordAddr, io.dmem.reqWdata)
           dRespValidReg := true.B
           when(Cat(io.dmem.reqAddr(31, 2), 0.U(2.W)) === tohostWord && io.dmem.reqWdata =/= 0.U) {
             when(io.dmem.reqWdata === 1.U) { passReg := true.B }.otherwise { failReg := true.B }
@@ -110,11 +110,9 @@ class OnChipBram(
     }
 
     is(DState.sRmw) {
-      val merged = mergeBytes(dReadData, rmwWdata, rmwWmask)
-      mem.write(rmwAddr, merged)
       dRespValidReg := true.B
-      when(rmwFullAdr === tohostWord && merged =/= 0.U) {
-        when(merged === 1.U) { passReg := true.B }.otherwise { failReg := true.B }
+      when(rmwFullAdr === tohostWord && dPortData =/= 0.U) {
+        when(dPortData === 1.U) { passReg := true.B }.otherwise { failReg := true.B }
       }
       dState := DState.sIdle
     }

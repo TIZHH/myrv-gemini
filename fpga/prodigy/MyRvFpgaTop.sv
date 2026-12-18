@@ -14025,38 +14025,6 @@ module ICache(
   assign io_missPulse = (|state) & _GEN & ~lookupHit;
 endmodule
 
-// VCS coverage exclude_file
-module dataArrays_32x128_0(
-  input  [4:0]   R0_addr,
-  input          R0_en,
-                 R0_clk,
-  output [127:0] R0_data,
-  input  [4:0]   W0_addr,
-  input          W0_en,
-                 W0_clk,
-  input  [127:0] W0_data,
-  input  [4:0]   W1_addr,
-  input          W1_en,
-                 W1_clk,
-  input  [127:0] W1_data
-);
-
-  reg [127:0] Memory[0:31];
-  reg         _R0_en_d0;
-  reg [4:0]   _R0_addr_d0;
-  always @(posedge R0_clk) begin
-    _R0_en_d0 <= R0_en;
-    _R0_addr_d0 <= R0_addr;
-  end // always @(posedge)
-  always @(posedge W0_clk) begin
-    if (W0_en & 1'h1)
-      Memory[W0_addr] <= W0_data;
-    if (W1_en & 1'h1)
-      Memory[W1_addr] <= W1_data;
-  end // always @(posedge)
-  assign R0_data = _R0_en_d0 ? Memory[_R0_addr_d0] : 128'bx;
-endmodule
-
 module DCache(
   input         clock,
                 reset,
@@ -14692,33 +14660,7 @@ module DCache(
     wayHits_0 | casez_tmp_4 & _tagArrays_1_ext_R0_data == reqAddrReg[31:9];
   wire [127:0] hitLine =
     wayHits_0 ? _dataArrays_0_ext_R0_data : _dataArrays_1_ext_R0_data;
-  wire [127:0] packed_0 =
-    {(&(reqAddrReg[3:2]))
-       ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[127:120],
-          reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[119:112],
-          reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[111:104],
-          reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[103:96]}
-       : hitLine[127:96],
-     reqAddrReg[3:2] == 2'h2
-       ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[95:88],
-          reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[87:80],
-          reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[79:72],
-          reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[71:64]}
-       : hitLine[95:64],
-     reqAddrReg[3:2] == 2'h1
-       ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[63:56],
-          reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[55:48],
-          reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[47:40],
-          reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[39:32]}
-       : hitLine[63:32],
-     (|(reqAddrReg[3:2]))
-       ? hitLine[31:0]
-       : {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[31:24],
-          reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[23:16],
-          reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[15:8],
-          reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[7:0]}};
-  wire         _GEN_1 = _GEN_0 & hit & reqWriteReg;
-  wire         _GEN_2 = ~(|state) | _GEN;
+  wire         _GEN_1 = hit & reqWriteReg;
   reg  [31:0]  casez_tmp_5;
   always_comb begin
     casez (reqAddrReg[3:2])
@@ -14732,6 +14674,7 @@ module DCache(
         casez_tmp_5 = hitLine[127:96];
     endcase
   end // always_comb
+  wire         _GEN_2 = ~(|state) | _GEN;
   reg          casez_tmp_6;
   always_comb begin
     casez (reqAddrReg[8:4])
@@ -14996,12 +14939,44 @@ module DCache(
          reqWmaskReg[1] ? reqWdataReg[15:8] : rawW_3[15:8],
          reqWmaskReg[0] ? reqWdataReg[7:0] : rawW_3[7:0]}
       : rawW_3;
-  wire [127:0] packedLine = {filledWords_3, filledWords_2, filledWords_1, filledWords_0};
   wire         _GEN_7 = gotWord & (&wordCnt);
   wire         _GEN_8 = _GEN_6 & _GEN_7;
-  wire         _GEN_9 = ~(|state) | _GEN | _GEN_0 | _GEN_3;
-  wire         _GEN_10 = ~_GEN_9 & _GEN_8 & ~victimWayReg;
-  wire         _GEN_11 = ~_GEN_9 & _GEN_8 & victimWayReg;
+  wire [127:0] lineWriteData =
+    _GEN_2
+      ? 128'h0
+      : _GEN_0
+          ? (_GEN_1
+               ? {(&(reqAddrReg[3:2]))
+                    ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[127:120],
+                       reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[119:112],
+                       reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[111:104],
+                       reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[103:96]}
+                    : hitLine[127:96],
+                  reqAddrReg[3:2] == 2'h2
+                    ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[95:88],
+                       reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[87:80],
+                       reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[79:72],
+                       reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[71:64]}
+                    : hitLine[95:64],
+                  reqAddrReg[3:2] == 2'h1
+                    ? {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[63:56],
+                       reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[55:48],
+                       reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[47:40],
+                       reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[39:32]}
+                    : hitLine[63:32],
+                  (|(reqAddrReg[3:2]))
+                    ? hitLine[31:0]
+                    : {reqWmaskReg[3] ? reqWdataReg[31:24] : hitLine[31:24],
+                       reqWmaskReg[2] ? reqWdataReg[23:16] : hitLine[23:16],
+                       reqWmaskReg[1] ? reqWdataReg[15:8] : hitLine[15:8],
+                       reqWmaskReg[0] ? reqWdataReg[7:0] : hitLine[7:0]}}
+               : 128'h0)
+          : _GEN_3 | ~_GEN_8
+              ? 128'h0
+              : {filledWords_3, filledWords_2, filledWords_1, filledWords_0};
+  wire         _GEN_9 = _GEN_8 & ~victimWayReg;
+  wire         _GEN_10 = ~(|state) | _GEN | _GEN_0 | _GEN_3;
+  wire         _GEN_11 = _GEN_8 & victimWayReg;
   reg  [31:0]  casez_tmp_10;
   always_comb begin
     casez (reqAddrReg[3:2])
@@ -15411,70 +15386,70 @@ module DCache(
         inFlushReg <= io_flushReq | ~io_cpu_reqValid & inFlushReg;
         lastWay <= ~io_flushReq & lastWay;
       end
-      validRegs_0_0 <= ~_GEN_9 & _GEN_78 | validRegs_0_0;
-      validRegs_0_1 <= ~_GEN_9 & _GEN_79 | validRegs_0_1;
-      validRegs_0_2 <= ~_GEN_9 & _GEN_80 | validRegs_0_2;
-      validRegs_0_3 <= ~_GEN_9 & _GEN_81 | validRegs_0_3;
-      validRegs_0_4 <= ~_GEN_9 & _GEN_82 | validRegs_0_4;
-      validRegs_0_5 <= ~_GEN_9 & _GEN_83 | validRegs_0_5;
-      validRegs_0_6 <= ~_GEN_9 & _GEN_84 | validRegs_0_6;
-      validRegs_0_7 <= ~_GEN_9 & _GEN_85 | validRegs_0_7;
-      validRegs_0_8 <= ~_GEN_9 & _GEN_86 | validRegs_0_8;
-      validRegs_0_9 <= ~_GEN_9 & _GEN_87 | validRegs_0_9;
-      validRegs_0_10 <= ~_GEN_9 & _GEN_88 | validRegs_0_10;
-      validRegs_0_11 <= ~_GEN_9 & _GEN_89 | validRegs_0_11;
-      validRegs_0_12 <= ~_GEN_9 & _GEN_90 | validRegs_0_12;
-      validRegs_0_13 <= ~_GEN_9 & _GEN_91 | validRegs_0_13;
-      validRegs_0_14 <= ~_GEN_9 & _GEN_92 | validRegs_0_14;
-      validRegs_0_15 <= ~_GEN_9 & _GEN_93 | validRegs_0_15;
-      validRegs_0_16 <= ~_GEN_9 & _GEN_94 | validRegs_0_16;
-      validRegs_0_17 <= ~_GEN_9 & _GEN_95 | validRegs_0_17;
-      validRegs_0_18 <= ~_GEN_9 & _GEN_96 | validRegs_0_18;
-      validRegs_0_19 <= ~_GEN_9 & _GEN_97 | validRegs_0_19;
-      validRegs_0_20 <= ~_GEN_9 & _GEN_98 | validRegs_0_20;
-      validRegs_0_21 <= ~_GEN_9 & _GEN_99 | validRegs_0_21;
-      validRegs_0_22 <= ~_GEN_9 & _GEN_100 | validRegs_0_22;
-      validRegs_0_23 <= ~_GEN_9 & _GEN_101 | validRegs_0_23;
-      validRegs_0_24 <= ~_GEN_9 & _GEN_102 | validRegs_0_24;
-      validRegs_0_25 <= ~_GEN_9 & _GEN_103 | validRegs_0_25;
-      validRegs_0_26 <= ~_GEN_9 & _GEN_104 | validRegs_0_26;
-      validRegs_0_27 <= ~_GEN_9 & _GEN_105 | validRegs_0_27;
-      validRegs_0_28 <= ~_GEN_9 & _GEN_106 | validRegs_0_28;
-      validRegs_0_29 <= ~_GEN_9 & _GEN_107 | validRegs_0_29;
-      validRegs_0_30 <= ~_GEN_9 & _GEN_108 | validRegs_0_30;
-      validRegs_0_31 <= ~_GEN_9 & _GEN_109 | validRegs_0_31;
-      validRegs_1_0 <= ~_GEN_9 & _GEN_110 | validRegs_1_0;
-      validRegs_1_1 <= ~_GEN_9 & _GEN_111 | validRegs_1_1;
-      validRegs_1_2 <= ~_GEN_9 & _GEN_112 | validRegs_1_2;
-      validRegs_1_3 <= ~_GEN_9 & _GEN_113 | validRegs_1_3;
-      validRegs_1_4 <= ~_GEN_9 & _GEN_114 | validRegs_1_4;
-      validRegs_1_5 <= ~_GEN_9 & _GEN_115 | validRegs_1_5;
-      validRegs_1_6 <= ~_GEN_9 & _GEN_116 | validRegs_1_6;
-      validRegs_1_7 <= ~_GEN_9 & _GEN_117 | validRegs_1_7;
-      validRegs_1_8 <= ~_GEN_9 & _GEN_118 | validRegs_1_8;
-      validRegs_1_9 <= ~_GEN_9 & _GEN_119 | validRegs_1_9;
-      validRegs_1_10 <= ~_GEN_9 & _GEN_120 | validRegs_1_10;
-      validRegs_1_11 <= ~_GEN_9 & _GEN_121 | validRegs_1_11;
-      validRegs_1_12 <= ~_GEN_9 & _GEN_122 | validRegs_1_12;
-      validRegs_1_13 <= ~_GEN_9 & _GEN_123 | validRegs_1_13;
-      validRegs_1_14 <= ~_GEN_9 & _GEN_124 | validRegs_1_14;
-      validRegs_1_15 <= ~_GEN_9 & _GEN_125 | validRegs_1_15;
-      validRegs_1_16 <= ~_GEN_9 & _GEN_126 | validRegs_1_16;
-      validRegs_1_17 <= ~_GEN_9 & _GEN_127 | validRegs_1_17;
-      validRegs_1_18 <= ~_GEN_9 & _GEN_128 | validRegs_1_18;
-      validRegs_1_19 <= ~_GEN_9 & _GEN_129 | validRegs_1_19;
-      validRegs_1_20 <= ~_GEN_9 & _GEN_130 | validRegs_1_20;
-      validRegs_1_21 <= ~_GEN_9 & _GEN_131 | validRegs_1_21;
-      validRegs_1_22 <= ~_GEN_9 & _GEN_132 | validRegs_1_22;
-      validRegs_1_23 <= ~_GEN_9 & _GEN_133 | validRegs_1_23;
-      validRegs_1_24 <= ~_GEN_9 & _GEN_134 | validRegs_1_24;
-      validRegs_1_25 <= ~_GEN_9 & _GEN_135 | validRegs_1_25;
-      validRegs_1_26 <= ~_GEN_9 & _GEN_136 | validRegs_1_26;
-      validRegs_1_27 <= ~_GEN_9 & _GEN_137 | validRegs_1_27;
-      validRegs_1_28 <= ~_GEN_9 & _GEN_138 | validRegs_1_28;
-      validRegs_1_29 <= ~_GEN_9 & _GEN_139 | validRegs_1_29;
-      validRegs_1_30 <= ~_GEN_9 & _GEN_140 | validRegs_1_30;
-      validRegs_1_31 <= ~_GEN_9 & _GEN_141 | validRegs_1_31;
+      validRegs_0_0 <= ~_GEN_10 & _GEN_78 | validRegs_0_0;
+      validRegs_0_1 <= ~_GEN_10 & _GEN_79 | validRegs_0_1;
+      validRegs_0_2 <= ~_GEN_10 & _GEN_80 | validRegs_0_2;
+      validRegs_0_3 <= ~_GEN_10 & _GEN_81 | validRegs_0_3;
+      validRegs_0_4 <= ~_GEN_10 & _GEN_82 | validRegs_0_4;
+      validRegs_0_5 <= ~_GEN_10 & _GEN_83 | validRegs_0_5;
+      validRegs_0_6 <= ~_GEN_10 & _GEN_84 | validRegs_0_6;
+      validRegs_0_7 <= ~_GEN_10 & _GEN_85 | validRegs_0_7;
+      validRegs_0_8 <= ~_GEN_10 & _GEN_86 | validRegs_0_8;
+      validRegs_0_9 <= ~_GEN_10 & _GEN_87 | validRegs_0_9;
+      validRegs_0_10 <= ~_GEN_10 & _GEN_88 | validRegs_0_10;
+      validRegs_0_11 <= ~_GEN_10 & _GEN_89 | validRegs_0_11;
+      validRegs_0_12 <= ~_GEN_10 & _GEN_90 | validRegs_0_12;
+      validRegs_0_13 <= ~_GEN_10 & _GEN_91 | validRegs_0_13;
+      validRegs_0_14 <= ~_GEN_10 & _GEN_92 | validRegs_0_14;
+      validRegs_0_15 <= ~_GEN_10 & _GEN_93 | validRegs_0_15;
+      validRegs_0_16 <= ~_GEN_10 & _GEN_94 | validRegs_0_16;
+      validRegs_0_17 <= ~_GEN_10 & _GEN_95 | validRegs_0_17;
+      validRegs_0_18 <= ~_GEN_10 & _GEN_96 | validRegs_0_18;
+      validRegs_0_19 <= ~_GEN_10 & _GEN_97 | validRegs_0_19;
+      validRegs_0_20 <= ~_GEN_10 & _GEN_98 | validRegs_0_20;
+      validRegs_0_21 <= ~_GEN_10 & _GEN_99 | validRegs_0_21;
+      validRegs_0_22 <= ~_GEN_10 & _GEN_100 | validRegs_0_22;
+      validRegs_0_23 <= ~_GEN_10 & _GEN_101 | validRegs_0_23;
+      validRegs_0_24 <= ~_GEN_10 & _GEN_102 | validRegs_0_24;
+      validRegs_0_25 <= ~_GEN_10 & _GEN_103 | validRegs_0_25;
+      validRegs_0_26 <= ~_GEN_10 & _GEN_104 | validRegs_0_26;
+      validRegs_0_27 <= ~_GEN_10 & _GEN_105 | validRegs_0_27;
+      validRegs_0_28 <= ~_GEN_10 & _GEN_106 | validRegs_0_28;
+      validRegs_0_29 <= ~_GEN_10 & _GEN_107 | validRegs_0_29;
+      validRegs_0_30 <= ~_GEN_10 & _GEN_108 | validRegs_0_30;
+      validRegs_0_31 <= ~_GEN_10 & _GEN_109 | validRegs_0_31;
+      validRegs_1_0 <= ~_GEN_10 & _GEN_110 | validRegs_1_0;
+      validRegs_1_1 <= ~_GEN_10 & _GEN_111 | validRegs_1_1;
+      validRegs_1_2 <= ~_GEN_10 & _GEN_112 | validRegs_1_2;
+      validRegs_1_3 <= ~_GEN_10 & _GEN_113 | validRegs_1_3;
+      validRegs_1_4 <= ~_GEN_10 & _GEN_114 | validRegs_1_4;
+      validRegs_1_5 <= ~_GEN_10 & _GEN_115 | validRegs_1_5;
+      validRegs_1_6 <= ~_GEN_10 & _GEN_116 | validRegs_1_6;
+      validRegs_1_7 <= ~_GEN_10 & _GEN_117 | validRegs_1_7;
+      validRegs_1_8 <= ~_GEN_10 & _GEN_118 | validRegs_1_8;
+      validRegs_1_9 <= ~_GEN_10 & _GEN_119 | validRegs_1_9;
+      validRegs_1_10 <= ~_GEN_10 & _GEN_120 | validRegs_1_10;
+      validRegs_1_11 <= ~_GEN_10 & _GEN_121 | validRegs_1_11;
+      validRegs_1_12 <= ~_GEN_10 & _GEN_122 | validRegs_1_12;
+      validRegs_1_13 <= ~_GEN_10 & _GEN_123 | validRegs_1_13;
+      validRegs_1_14 <= ~_GEN_10 & _GEN_124 | validRegs_1_14;
+      validRegs_1_15 <= ~_GEN_10 & _GEN_125 | validRegs_1_15;
+      validRegs_1_16 <= ~_GEN_10 & _GEN_126 | validRegs_1_16;
+      validRegs_1_17 <= ~_GEN_10 & _GEN_127 | validRegs_1_17;
+      validRegs_1_18 <= ~_GEN_10 & _GEN_128 | validRegs_1_18;
+      validRegs_1_19 <= ~_GEN_10 & _GEN_129 | validRegs_1_19;
+      validRegs_1_20 <= ~_GEN_10 & _GEN_130 | validRegs_1_20;
+      validRegs_1_21 <= ~_GEN_10 & _GEN_131 | validRegs_1_21;
+      validRegs_1_22 <= ~_GEN_10 & _GEN_132 | validRegs_1_22;
+      validRegs_1_23 <= ~_GEN_10 & _GEN_133 | validRegs_1_23;
+      validRegs_1_24 <= ~_GEN_10 & _GEN_134 | validRegs_1_24;
+      validRegs_1_25 <= ~_GEN_10 & _GEN_135 | validRegs_1_25;
+      validRegs_1_26 <= ~_GEN_10 & _GEN_136 | validRegs_1_26;
+      validRegs_1_27 <= ~_GEN_10 & _GEN_137 | validRegs_1_27;
+      validRegs_1_28 <= ~_GEN_10 & _GEN_138 | validRegs_1_28;
+      validRegs_1_29 <= ~_GEN_10 & _GEN_139 | validRegs_1_29;
+      validRegs_1_30 <= ~_GEN_10 & _GEN_140 | validRegs_1_30;
+      validRegs_1_31 <= ~_GEN_10 & _GEN_141 | validRegs_1_31;
       if (~_GEN_2) begin
         if (_GEN_0) begin
           dirtyRegs_0_0 <= hit & reqWriteReg & wayHits_0 & _GEN_47 | dirtyRegs_0_0;
@@ -16063,33 +16038,25 @@ module DCache(
         victimWayReg <= victim;
     end
   end // always @(posedge)
-  dataArrays_32x128_0 dataArrays_0_ext (
+  dataArrays_32x128 dataArrays_0_ext (
     .R0_addr (sramReadIdx),
     .R0_en   (sramReadEn),
     .R0_clk  (clock),
     .R0_data (_dataArrays_0_ext_R0_data),
     .W0_addr (reqAddrReg[8:4]),
-    .W0_en   (_GEN_10),
+    .W0_en   (~_GEN_2 & (_GEN_0 ? _GEN_1 & wayHits_0 : ~_GEN_3 & _GEN_9)),
     .W0_clk  (clock),
-    .W0_data (packedLine),
-    .W1_addr (reqAddrReg[8:4]),
-    .W1_en   (~_GEN_2 & _GEN_1 & wayHits_0),
-    .W1_clk  (clock),
-    .W1_data (packed_0)
+    .W0_data (lineWriteData)
   );
-  dataArrays_32x128_0 dataArrays_1_ext (
+  dataArrays_32x128 dataArrays_1_ext (
     .R0_addr (sramReadIdx),
     .R0_en   (sramReadEn),
     .R0_clk  (clock),
     .R0_data (_dataArrays_1_ext_R0_data),
     .W0_addr (reqAddrReg[8:4]),
-    .W0_en   (_GEN_11),
+    .W0_en   (~_GEN_2 & (_GEN_0 ? _GEN_1 & ~wayHits_0 : ~_GEN_3 & _GEN_11)),
     .W0_clk  (clock),
-    .W0_data (packedLine),
-    .W1_addr (reqAddrReg[8:4]),
-    .W1_en   (~_GEN_2 & _GEN_1 & ~wayHits_0),
-    .W1_clk  (clock),
-    .W1_data (packed_0)
+    .W0_data (lineWriteData)
   );
   tagArrays_32x23 tagArrays_0_ext (
     .R0_addr (sramReadIdx),
@@ -16097,7 +16064,7 @@ module DCache(
     .R0_clk  (clock),
     .R0_data (_tagArrays_0_ext_R0_data),
     .W0_addr (reqAddrReg[8:4]),
-    .W0_en   (_GEN_10),
+    .W0_en   (~_GEN_10 & _GEN_9),
     .W0_clk  (clock),
     .W0_data (reqAddrReg[31:9])
   );
@@ -16107,7 +16074,7 @@ module DCache(
     .R0_clk  (clock),
     .R0_data (_tagArrays_1_ext_R0_data),
     .W0_addr (reqAddrReg[8:4]),
-    .W0_en   (_GEN_11),
+    .W0_en   (~_GEN_10 & _GEN_11),
     .W0_clk  (clock),
     .W0_data (reqAddrReg[31:9])
   );
@@ -16285,18 +16252,12 @@ module mem_4096x32(
   input         R0_en,
                 R0_clk,
   output [31:0] R0_data,
-  input  [11:0] R1_addr,
-  input         R1_en,
-                R1_clk,
-  output [31:0] R1_data,
-  input  [11:0] W0_addr,
-  input         W0_en,
-                W0_clk,
-  input  [31:0] W0_data,
-  input  [11:0] W1_addr,
-  input         W1_en,
-                W1_clk,
-  input  [31:0] W1_data
+  input  [11:0] RW0_addr,
+  input         RW0_en,
+                RW0_clk,
+                RW0_wmode,
+  input  [31:0] RW0_wdata,
+  output [31:0] RW0_rdata
 );
 
   reg [31:0] Memory[0:4095];
@@ -16306,24 +16267,22 @@ module mem_4096x32(
     _R0_en_d0 <= R0_en;
     _R0_addr_d0 <= R0_addr;
   end // always @(posedge)
-  reg        _R1_en_d0;
-  reg [11:0] _R1_addr_d0;
-  always @(posedge R1_clk) begin
-    _R1_en_d0 <= R1_en;
-    _R1_addr_d0 <= R1_addr;
-  end // always @(posedge)
-  always @(posedge W0_clk) begin
-    if (W0_en & 1'h1)
-      Memory[W0_addr] <= W0_data;
-    if (W1_en & 1'h1)
-      Memory[W1_addr] <= W1_data;
+  reg [11:0] _RW0_raddr_d0;
+  reg        _RW0_ren_d0;
+  reg        _RW0_rmode_d0;
+  always @(posedge RW0_clk) begin
+    _RW0_raddr_d0 <= RW0_addr;
+    _RW0_ren_d0 <= RW0_en;
+    _RW0_rmode_d0 <= RW0_wmode;
+    if (RW0_en & RW0_wmode & 1'h1)
+      Memory[RW0_addr] <= RW0_wdata;
   end // always @(posedge)
   `ifdef ENABLE_INITIAL_MEM_
     initial
       $readmemh("hello.mem", Memory);
   `endif // ENABLE_INITIAL_MEM_
   assign R0_data = _R0_en_d0 ? Memory[_R0_addr_d0] : 32'bx;
-  assign R1_data = _R1_en_d0 ? Memory[_R1_addr_d0] : 32'bx;
+  assign RW0_rdata = _RW0_ren_d0 & ~_RW0_rmode_d0 ? Memory[_RW0_raddr_d0] : 32'bx;
 endmodule
 
 module OnChipBram(
@@ -16345,7 +16304,9 @@ module OnChipBram(
                 io_failLed
 );
 
-  wire [31:0] _mem_ext_R1_data;
+  wire        _dReadData_T_1;
+  wire        _dReadData_T;
+  wire [31:0] _mem_ext_RW0_rdata;
   reg         iRespValid;
   reg         dState;
   reg  [11:0] rmwAddr;
@@ -16354,19 +16315,22 @@ module OnChipBram(
   reg  [31:0] rmwFullAdr;
   reg         dRespValidReg;
   wire        isFullWr = io_dmem_reqWrite & (&io_dmem_reqWmask);
+  wire [31:0] dPortData =
+    dState
+      ? {rmwWmask[3] ? rmwWdata[31:24] : _mem_ext_RW0_rdata[31:24],
+         rmwWmask[2] ? rmwWdata[23:16] : _mem_ext_RW0_rdata[23:16],
+         rmwWmask[1] ? rmwWdata[15:8] : _mem_ext_RW0_rdata[15:8],
+         rmwWmask[0] ? rmwWdata[7:0] : _mem_ext_RW0_rdata[7:0]}
+      : io_dmem_reqWdata;
+  assign _dReadData_T = dState | io_dmem_reqValid;
+  assign _dReadData_T_1 = dState | isFullWr;
   reg         passReg;
   reg         failReg;
-  wire        _GEN = ~dState & io_dmem_reqValid;
-  wire [31:0] merged =
-    {rmwWmask[3] ? rmwWdata[31:24] : _mem_ext_R1_data[31:24],
-     rmwWmask[2] ? rmwWdata[23:16] : _mem_ext_R1_data[23:16],
-     rmwWmask[1] ? rmwWdata[15:8] : _mem_ext_R1_data[15:8],
-     rmwWmask[0] ? rmwWdata[7:0] : _mem_ext_R1_data[7:0]};
-  wire        _GEN_0 = rmwFullAdr == 32'h80000600 & (|merged);
-  wire        _GEN_1 = merged == 32'h1;
-  wire        _GEN_2 = io_dmem_reqAddr[31:2] == 30'h20000180 & (|io_dmem_reqWdata);
-  wire        _GEN_3 = io_dmem_reqWdata == 32'h1;
-  wire        _GEN_4 = ~io_dmem_reqWrite | isFullWr;
+  wire        _GEN = rmwFullAdr == 32'h80000600 & (|dPortData);
+  wire        _GEN_0 = dPortData == 32'h1;
+  wire        _GEN_1 = io_dmem_reqAddr[31:2] == 30'h20000180 & (|io_dmem_reqWdata);
+  wire        _GEN_2 = io_dmem_reqWdata == 32'h1;
+  wire        _GEN_3 = ~io_dmem_reqWrite | isFullWr;
   always @(posedge clock) begin
     if (reset) begin
       iRespValid <= 1'h0;
@@ -16381,8 +16345,8 @@ module OnChipBram(
     end
     else begin
       iRespValid <= io_imem_reqValid;
-      dState <= ~dState & (io_dmem_reqValid & ~_GEN_4 | dState);
-      if (~_GEN | _GEN_4) begin
+      dState <= ~dState & (io_dmem_reqValid & ~_GEN_3 | dState);
+      if (~(~dState & io_dmem_reqValid) | _GEN_3) begin
       end
       else begin
         rmwAddr <= io_dmem_reqAddr[13:2];
@@ -16393,41 +16357,33 @@ module OnChipBram(
       dRespValidReg <=
         dState ? dState : io_dmem_reqValid & (~io_dmem_reqWrite | isFullWr);
       if (dState) begin
-        passReg <= dState & _GEN_0 & _GEN_1 | passReg;
-        failReg <= dState & _GEN_0 & ~_GEN_1 | failReg;
+        passReg <= dState & _GEN & _GEN_0 | passReg;
+        failReg <= dState & _GEN & ~_GEN_0 | failReg;
       end
       else begin
         passReg <=
-          io_dmem_reqValid & io_dmem_reqWrite & isFullWr & _GEN_2 & _GEN_3 | passReg;
+          io_dmem_reqValid & io_dmem_reqWrite & isFullWr & _GEN_1 & _GEN_2 | passReg;
         failReg <=
-          io_dmem_reqValid & io_dmem_reqWrite & isFullWr & _GEN_2 & ~_GEN_3 | failReg;
+          io_dmem_reqValid & io_dmem_reqWrite & isFullWr & _GEN_1 & ~_GEN_2 | failReg;
       end
     end
   end // always @(posedge)
   mem_4096x32 mem_ext (
-    .R0_addr (io_imem_reqAddr[13:2]),
-    .R0_en   (io_imem_reqValid),
-    .R0_clk  (clock),
-    .R0_data (io_imem_respData),
-    .R1_addr (io_dmem_reqAddr[13:2]),
-    .R1_en
-      (~dState & io_dmem_reqValid
-       & (~io_dmem_reqWrite | io_dmem_reqWrite & io_dmem_reqWmask != 4'hF)),
-    .R1_clk  (clock),
-    .R1_data (_mem_ext_R1_data),
-    .W0_addr (rmwAddr),
-    .W0_en   (dState),
-    .W0_clk  (clock),
-    .W0_data (merged),
-    .W1_addr (io_dmem_reqAddr[13:2]),
-    .W1_en   (_GEN & io_dmem_reqWrite & isFullWr),
-    .W1_clk  (clock),
-    .W1_data (io_dmem_reqWdata)
+    .R0_addr   (io_imem_reqAddr[13:2]),
+    .R0_en     (io_imem_reqValid),
+    .R0_clk    (clock),
+    .R0_data   (io_imem_respData),
+    .RW0_addr  (dState ? rmwAddr : io_dmem_reqAddr[13:2]),
+    .RW0_en    (_dReadData_T),
+    .RW0_clk   (clock),
+    .RW0_wmode (_dReadData_T & _dReadData_T_1),
+    .RW0_wdata (dPortData),
+    .RW0_rdata (_mem_ext_RW0_rdata)
   );
   assign io_imem_respValid = iRespValid;
   assign io_dmem_reqReady = ~dState;
   assign io_dmem_respValid = dRespValidReg;
-  assign io_dmem_respRdata = _mem_ext_R1_data;
+  assign io_dmem_respRdata = _mem_ext_RW0_rdata;
   assign io_passLed = passReg;
   assign io_failLed = failReg;
 endmodule

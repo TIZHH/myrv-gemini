@@ -37,6 +37,8 @@ vivado -mode batch -source build.tcl
 
 也可以在 `fpga/prodigy` 执行 `vivado -mode batch -source build.tcl -tclargs gui`，它只建工程。用 GUI 打开日志列出的 `myrv.xpr`，从第 4 步开始。
 
+如果旧工程报 `Synth 8-3391`、`Memory_reg`、`131072 bits`，先更新 `MyRvFpgaTop.sv`。新版 `mem_4096x32` 有 `R0_*` 和 `RW0_*` 两组端口，而不是旧版的 `R0_*`、`R1_*`、`W0_*`、`W1_*`。如果原日志路径包含 `.srcs/sources_1/imports/`，Vivado 还在用工程内副本，`git pull` 不会更新它。删除工程里对旧 SV 的引用，再添加更新后的 SV，或新建工程。确认 `ENABLE_INITIAL_MEM_=1` 仍然开启，重新 Run Synthesis。不要通过 `dissolveMemorySizeLimit` 把 16 KiB 启动 RAM 展开成触发器。
+
 ## 两条路线的共同验收
 
 - 看综合日志，确认没有读不到 `hello.mem` 或丢弃初始化的警告。核对 IO、RAM 推断、时钟周期 10 ns、布线完成、无 DRC 错误、必要时序路径都已约束且 WNS/WHS ≥ 0。若 100 MHz 时序不满足，先处理关键路径，不能仅改 XDC 周期。

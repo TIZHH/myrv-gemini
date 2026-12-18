@@ -87,6 +87,13 @@ class DCache(val cfg: CacheConfig) extends Module {
 
   val rdTags  = tagArrays.map(_.read(sramReadIdx, sramReadEn))
   val rdLines = dataArrays.map(_.read(sramReadIdx, sramReadEn))
+  // Store hits and refills are mutually exclusive. Mux them before the SRAM
+  // so each way has one write port in the generated RTL.
+  val lineWriteEn = WireInit(VecInit(Seq.fill(cfg.ways)(false.B)))
+  val lineWriteData = WireDefault(0.U(lineBits.W))
+  for (w <- 0 until cfg.ways) {
+    when(lineWriteEn(w)) { dataArrays(w).write(regIdx, lineWriteData) }
+  }
 
   // Helper: merge masked store bytes into a 32-bit word
   def mergeWord(oldW: UInt, newW: UInt, wmask: UInt): UInt = {
@@ -178,10 +185,10 @@ class DCache(val cfg: CacheConfig) extends Module {
           for (w <- 0 until wordsPerLine) {
             updatedWords(w) := Mux(regWordOff === w.U, mergeWord(hitWords(w), reqWdataReg, reqWmaskReg), hitWords(w))
           }
-          val packed = Cat(updatedWords.reverse)
+          lineWriteData := Cat(updatedWords.reverse)
           for (w <- 0 until cfg.ways) {
             when(hitWay === w.U) {
-              dataArrays(w).write(regIdx, packed)
+              lineWriteEn(w) := true.B
               dirtyRegs(w)(regIdx) := true.B
             }
           }
@@ -302,11 +309,10 @@ class DCache(val cfg: CacheConfig) extends Module {
               rawW
             )
           }
-          val packedLine = Cat(filledWords.reverse)
-
+          lineWriteData := Cat(filledWords.reverse)
           for (w <- 0 until cfg.ways) {
             when(victimWayReg === w.U) {
-              dataArrays(w).write(regIdx, packedLine)
+              lineWriteEn(w) := true.B
               tagArrays(w).write(regIdx, regTag)
               validRegs(w)(regIdx) := true.B
               dirtyRegs(w)(regIdx) := reqWriteReg
