@@ -17,7 +17,7 @@ SW_BUILD_DIR  := sw/build
 CHISEL_ARGS   ?=
 MEM_LATENCY   ?= 0
 
-.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga coremark rtos rtos-interactive vm-os smoke test test-rv32i exp-bp exp-cache exp-superscalar exp-sb exp-ooo clean
+.PHONY: all verilog verilog-synth sim synth synth-fpga test-fpga test-fpga-boot coremark rtos rtos-interactive vm-os smoke test test-rv32i exp-bp exp-cache exp-superscalar exp-sb exp-ooo clean
 
 all: sim
 
@@ -147,6 +147,32 @@ test-fpga:
 		-o ../VMyRvFpgaTop \
 		generated/fpga_sim/MyRvFpgaTop.sv sim/fpga_sim_main.cpp
 	$(BUILD_DIR)/VMyRvFpgaTop --uart-div 8 --trace $(SW_BUILD_DIR)/fpga_hello/fpga_uart.fst
+
+test-fpga-boot:
+	@mkdir -p $(SW_BUILD_DIR)/fpga_boot $(BUILD_DIR)
+	$(RISCV_GCC) -march=rv32im_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -DBEACON_CYCLES=50000 \
+		-T sw/fpga/bootrom/bootrom.ld \
+		sw/fpga/bootrom/bootrom_crt0.S sw/common/runtime.c sw/fpga/bootrom/main.c -lgcc \
+		-o $(SW_BUILD_DIR)/fpga_boot/bootrom.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/fpga_boot/bootrom.elf $(SW_BUILD_DIR)/fpga_boot/bootrom.bin
+	python3 scripts/bin2hex.py $(SW_BUILD_DIR)/fpga_boot/bootrom.bin $(SW_BUILD_DIR)/fpga_boot/bootrom.hex
+	$(RISCV_GCC) -march=rv32im_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
+		-Wl,--no-warn-rwx-segments -Isw/common -T sw/fpga/fpga_ram512k.ld \
+		sw/fpga/fpga_crt0.S sw/common/runtime.c sw/apps/hello_c/main.c -lgcc \
+		-o $(SW_BUILD_DIR)/fpga_boot/app_hello.elf
+	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/fpga_boot/app_hello.elf $(SW_BUILD_DIR)/fpga_boot/app_hello.bin
+	$(MILL) myrv.run --fpga --target-dir generated/fpga_boot_sim --width 2 --bp tournament \
+		--cache 16k --sb on --prefetch on --ram-kb 512 --bootrom-kb 16 \
+		--uart-div 8 --init-hex $(CURDIR)/$(SW_BUILD_DIR)/fpga_boot/bootrom.hex
+	$(VERILATOR) --cc --exe --build --trace-fst -j 0 \
+		-DENABLE_INITIAL_MEM_ \
+		--Wno-UNUSED --Wno-UNDRIVEN --Wno-WIDTH \
+		-Mdir $(BUILD_DIR)/obj_fpga_boot \
+		-o ../VMyRvFpgaBoot \
+		generated/fpga_boot_sim/MyRvFpgaTop.sv sim/fpga_sim_main.cpp
+	$(BUILD_DIR)/VMyRvFpgaBoot --uart-div 8 --max-cycles 2000000 \
+		--uart-upload $(SW_BUILD_DIR)/fpga_boot/app_hello.bin --expect "[BOOT] APP RETURNED rc=0"
 
 clean:
 	rm -rf $(BUILD_DIR) generated $(SW_BUILD_DIR)

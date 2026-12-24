@@ -19,6 +19,8 @@ object EmitVerilog extends App {
   var initHexFile    = ""
   var tohostAddr     = BigInt("80001000", 16)
   var uartDiv        = 434 // 50 MHz / 115200 baud
+  var ramKb          = 16  // MainRAM size in KB (power of 2)
+  var bootRomKb      = 0   // 0 = legacy single-BRAM; >0 = BootROM @ 0x0000_0000 + MainRAM @ 0x8000_0000
 
   var i = 0
   while (i < args.length) {
@@ -46,6 +48,12 @@ object EmitVerilog extends App {
       case "--uart-div" if i + 1 < args.length =>
         uartDiv = args(i + 1).toInt
         i += 2
+      case "--ram-kb" if i + 1 < args.length =>
+        ramKb = args(i + 1).toInt
+        i += 2
+      case "--bootrom-kb" if i + 1 < args.length =>
+        bootRomKb = args(i + 1).toInt
+        i += 2
       case "--width" if i + 1 < args.length =>
         issueWidth = args(i + 1).toInt
         i += 2
@@ -72,8 +80,11 @@ object EmitVerilog extends App {
           case "dm"   => cacheCfg = CacheConfig(enabled = true, sets = 64, ways = 1, lineBytes = 16)
           case "2way" => cacheCfg = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
           case "4k"   => cacheCfg = CacheConfig(enabled = true, sets = 128, ways = 2, lineBytes = 16)
+          case "8k"   => cacheCfg = CacheConfig(enabled = true, sets = 256, ways = 2, lineBytes = 16)
+          case "16k"  => cacheCfg = CacheConfig(enabled = true, sets = 512, ways = 2, lineBytes = 16)
+          case "32k"  => cacheCfg = CacheConfig(enabled = true, sets = 1024, ways = 2, lineBytes = 16)
           case other =>
-            System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way|4k)")
+            System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way|4k|8k|16k|32k)")
             sys.exit(1)
         }
         i += 2
@@ -118,11 +129,14 @@ object EmitVerilog extends App {
   )
 
   if (emitFpga) {
-    println(s"[EmitVerilog] FPGA mode targetDir=$targetDir, uartDiv=$uartDiv, tohost=0x${tohostAddr.toString(16)}, initHex='$initHexFile', cfg=$cfg")
+    val bramWords    = ramKb * 256
+    val bootRomWords = bootRomKb * 256
+    println(s"[EmitVerilog] FPGA mode targetDir=$targetDir, ramKb=$ramKb, bootRomKb=$bootRomKb, uartDiv=$uartDiv, tohost=0x${tohostAddr.toString(16)}, initHex='$initHexFile', cfg=$cfg")
     ChiselStage.emitSystemVerilogFile(
       new MyRvFpgaTop(
         cfg = cfg,
-        bramWords = 4096,
+        bramWords = bramWords,
+        bootRomWords = bootRomWords,
         initHexFile = initHexFile,
         tohostAddr = tohostAddr,
         uartCyclesPerBit = uartDiv

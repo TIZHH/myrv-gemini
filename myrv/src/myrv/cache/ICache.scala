@@ -32,9 +32,10 @@ class ICache(val cfg: CacheConfig) extends Module {
   val lineAddrBits = 32 - offsetBits
 
   val io = IO(new Bundle {
-    val cpu       = Flipped(new IMemBus)
-    val mem       = new IMemBus
-    val missPulse = Output(Bool())
+    val cpu        = Flipped(new IMemBus)
+    val mem        = new IMemBus
+    val invalidate = Input(Bool())
+    val missPulse  = Output(Bool())
   })
 
   object State extends ChiselEnum {
@@ -64,6 +65,7 @@ class ICache(val cfg: CacheConfig) extends Module {
   val pfLineAddr = RegInit(0.U(lineAddrBits.W))
   val pfCnt      = RegInit(0.U(wordOffBits.W))
   val pfReqOut   = RegInit(false.B)
+  val pfDrop     = RegInit(false.B)
   val pfBuf      = RegInit(VecInit(Seq.fill(wordsPerLine)(0.U(32.W))))
 
   val reqIdx      = io.cpu.reqAddr(offsetBits + indexBits - 1, offsetBits)
@@ -78,6 +80,17 @@ class ICache(val cfg: CacheConfig) extends Module {
 
   val rdTags  = tagArrays.map(_.read(reqIdx, acceptReq))
   val rdLines = dataArrays.map(_.read(reqIdx, acceptReq))
+
+  // Mux all cache line fills into a single write port per way (Vivado BRAM inference friendly)
+  val lineWriteEn   = WireInit(VecInit(Seq.fill(cfg.ways)(false.B)))
+  val lineWriteData = WireDefault(0.U(lineBits.W))
+  for (w <- 0 until cfg.ways) {
+    when(lineWriteEn(w)) {
+      dataArrays(w).write(regIdx, lineWriteData)
+      tagArrays(w).write(regIdx, regTag)
+      validRegs(w)(regIdx) := true.B
+    }
+  }
 
   // Hit detection in sLookup
   val wayHits = (0 until cfg.ways).map { w =>
@@ -113,36 +126,40 @@ class ICache(val cfg: CacheConfig) extends Module {
 
   if (cfg.enablePrefetch) {
     when(pfCanRun) {
-      io.mem.reqValid := !pfReqOut
+      io.mem.reqValid := !pfReqOut && !pfDrop
       io.mem.reqAddr  := Cat(pfLineAddr, pfCnt, 0.U(2.W))
 
-      when(!pfReqOut && io.mem.reqReady && !io.mem.respValid) {
+      when(!pfReqOut && !pfDrop && io.mem.reqReady && !io.mem.respValid) {
         pfReqOut := true.B
       }
 
-      val pfGotWord = (!pfReqOut && io.mem.reqReady && io.mem.respValid) ||
+      val pfGotWord = (!pfReqOut && !pfDrop && io.mem.reqReady && io.mem.respValid) ||
         (pfReqOut && io.mem.respValid)
 
       when(pfGotWord) {
-        pfReqOut     := false.B
-        pfBuf(pfCnt) := io.mem.respData
-        when(pfCnt === (wordsPerLine - 1).U) {
+        pfReqOut := false.B
+        when(pfDrop) {
+          pfDrop   := false.B
           pfActive := false.B
-          pfValid  := true.B
+          pfValid  := false.B
         }.otherwise {
-          pfCnt := pfCnt + 1.U
+          pfBuf(pfCnt) := io.mem.respData
+          when(pfCnt === (wordsPerLine - 1).U) {
+            pfActive := false.B
+            pfValid  := true.B
+          }.otherwise {
+            pfCnt := pfCnt + 1.U
+          }
         }
       }
     }
   }
 
   def writeCacheLine(waySel: UInt, words: Vec[UInt]): Unit = {
-    val packedLine = Cat(words.reverse)
+    lineWriteData := Cat(words.reverse)
     for (w <- 0 until cfg.ways) {
       when(waySel === w.U) {
-        dataArrays(w).write(regIdx, packedLine)
-        tagArrays(w).write(regIdx, regTag)
-        validRegs(w)(regIdx) := true.B
+        lineWriteEn(w) := true.B
       }
     }
     if (cfg.ways == 2) {
@@ -193,8 +210,8 @@ class ICache(val cfg: CacheConfig) extends Module {
         victimWayReg := victim
 
         if (cfg.enablePrefetch) {
-          val pfBufHit      = pfValid && (pfLineAddr === regLineAddr)
-          val pfInFlightHit = pfActive && (pfLineAddr === regLineAddr)
+          val pfBufHit      = pfValid && !pfDrop && (pfLineAddr === regLineAddr)
+          val pfInFlightHit = pfActive && !pfDrop && (pfLineAddr === regLineAddr)
 
           when(pfBufHit) {
             // Stream Buffer HIT! Promote prefetched line into I-Cache with 0 backing-RAM miss!
@@ -268,7 +285,9 @@ class ICache(val cfg: CacheConfig) extends Module {
 
     is(State.sDrainPf) {
       when(io.mem.respValid) {
-        state := State.sRefill
+        pfDrop   := false.B
+        pfActive := false.B
+        state    := State.sRefill
       }
     }
 
@@ -308,6 +327,21 @@ class ICache(val cfg: CacheConfig) extends Module {
           refillCnt := refillCnt + 1.U
         }
       }
+    }
+  }
+
+  // Invalidate all I-Cache entries & prefetch buffer on FENCE completion (enables UART bootloader / self-modifying code)
+  when(io.invalidate) {
+    for (w <- 0 until cfg.ways; s <- 0 until cfg.sets) {
+      validRegs(w)(s) := false.B
+    }
+    pfValid := false.B
+    when(pfActive && pfReqOut && !io.mem.respValid) {
+      pfDrop := true.B
+    }.otherwise {
+      pfActive := false.B
+      pfReqOut := false.B
+      pfDrop   := false.B
     }
   }
 }

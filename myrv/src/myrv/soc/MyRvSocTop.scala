@@ -107,8 +107,9 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
     val icache = Module(new ICache(cfg.cache))
     val dcache = Module(new DCache(cfg.cache))
 
-    icache.io.cpu   <> coreImem
-    io.imem         <> icache.io.mem
+    icache.io.cpu        <> coreImem
+    icache.io.invalidate := coreDcacheFlushDone
+    io.imem              <> icache.io.mem
     dcache.io.cpu   <> postSbDmem
     dcache.io.flushReq := postSbFlushReq
     postSbFlushDone := dcache.io.flushDone

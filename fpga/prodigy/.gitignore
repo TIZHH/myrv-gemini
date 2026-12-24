@@ -1,0 +1,5 @@
+obj_board/
+results/
+*.jou
+*.log
+*.str
