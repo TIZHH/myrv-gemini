@@ -132,7 +132,11 @@ int main(void) {
   pmu_snap_t s_kg, s_sign, s_ver;
   size_t siglen = 0;
 
-  uart_puts("\r\n=== MyRV PQC Benchmark: " DSA_NAME " ===\r\n");
+#ifdef USE_HW_KECCAK
+  uart_puts("\r\n=== MyRV PQC Benchmark [HW-KECCAK]: " DSA_NAME " ===\r\n");
+#else
+  uart_puts("\r\n=== MyRV PQC Benchmark [SW]: " DSA_NAME " ===\r\n");
+#endif
   pqc_rng_seed(0x8877665544332211ULL);
 
   snap_begin(&s_kg);

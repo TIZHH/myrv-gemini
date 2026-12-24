@@ -138,7 +138,11 @@ static void print_row(const char *op, const pmu_snap_t *s) {
 int main(void) {
   pmu_snap_t s_kg, s_enc, s_dec;
 
-  uart_puts("\r\n=== MyRV PQC Benchmark: " KEM_NAME " ===\r\n");
+#ifdef USE_HW_KECCAK
+  uart_puts("\r\n=== MyRV PQC Benchmark [HW-KECCAK]: " KEM_NAME " ===\r\n");
+#else
+  uart_puts("\r\n=== MyRV PQC Benchmark [SW]: " KEM_NAME " ===\r\n");
+#endif
   pqc_rng_seed(0x1122334455667788ULL);
 
   snap_begin(&s_kg);

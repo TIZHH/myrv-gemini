@@ -1,6 +1,7 @@
 package myrv.soc
 
 import chisel3._
+import myrv.accel.KeccakAccel
 import myrv.bus.{CommitDebugIO, DMemBus, IMemBus}
 import myrv.cache.{DCache, ICache, StoreBuffer}
 import myrv.config.CoreConfig
@@ -125,7 +126,10 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
     coreDcacheMiss  := false.B
   }
 
-  // Decode backing DMem bus: 0x0200_xxxx -> on-chip CLINT; everything else -> external io.dmem
+  // Decode backing DMem bus:
+  //   0x0200_xxxx -> on-chip CLINT timer
+  //   0x1001_xxxx -> on-chip Keccak-f[1600] hardware accelerator (when enabled)
+  //   everything else -> external io.dmem
   val isClintAddr      = backDmem.reqAddr(31, 16) === "h0200".U
   val clintRespPending = RegInit(false.B)
 
@@ -135,20 +139,48 @@ class MyRvSocTop(val cfg: CoreConfig) extends Module {
   clint.io.bus.reqWdata := backDmem.reqWdata
   clint.io.bus.reqWmask := backDmem.reqWmask
 
-  io.dmem.reqValid := backDmem.reqValid && !isClintAddr
-  io.dmem.reqWrite := backDmem.reqWrite
-  io.dmem.reqAddr  := backDmem.reqAddr
-  io.dmem.reqWdata := backDmem.reqWdata
-  io.dmem.reqWmask := backDmem.reqWmask
-
-  backDmem.reqReady := Mux(isClintAddr, clint.io.bus.reqReady, io.dmem.reqReady)
-
   when(clint.io.bus.reqValid && clint.io.bus.reqReady) {
     clintRespPending := true.B
   }.elsewhen(clint.io.bus.respValid) {
     clintRespPending := false.B
   }
 
-  backDmem.respValid := Mux(clintRespPending, clint.io.bus.respValid, io.dmem.respValid)
-  backDmem.respRdata := Mux(clintRespPending, clint.io.bus.respRdata, io.dmem.respRdata)
+  if (cfg.enableKeccakAccel) {
+    val keccak            = Module(new KeccakAccel)
+    val isKeccakAddr      = backDmem.reqAddr(31, 16) === "h1001".U
+    val keccakRespPending = RegInit(false.B)
+
+    keccak.io.bus.reqValid := backDmem.reqValid && isKeccakAddr
+    keccak.io.bus.reqWrite := backDmem.reqWrite
+    keccak.io.bus.reqAddr  := backDmem.reqAddr
+    keccak.io.bus.reqWdata := backDmem.reqWdata
+    keccak.io.bus.reqWmask := backDmem.reqWmask
+
+    io.dmem.reqValid := backDmem.reqValid && !isClintAddr && !isKeccakAddr
+    io.dmem.reqWrite := backDmem.reqWrite
+    io.dmem.reqAddr  := backDmem.reqAddr
+    io.dmem.reqWdata := backDmem.reqWdata
+    io.dmem.reqWmask := backDmem.reqWmask
+
+    backDmem.reqReady := Mux(isClintAddr, clint.io.bus.reqReady, Mux(isKeccakAddr, keccak.io.bus.reqReady, io.dmem.reqReady))
+
+    when(keccak.io.bus.reqValid && keccak.io.bus.reqReady) {
+      keccakRespPending := true.B
+    }.elsewhen(keccak.io.bus.respValid) {
+      keccakRespPending := false.B
+    }
+
+    backDmem.respValid := Mux(clintRespPending, clint.io.bus.respValid, Mux(keccakRespPending, keccak.io.bus.respValid, io.dmem.respValid))
+    backDmem.respRdata := Mux(clintRespPending, clint.io.bus.respRdata, Mux(keccakRespPending, keccak.io.bus.respRdata, io.dmem.respRdata))
+  } else {
+    io.dmem.reqValid := backDmem.reqValid && !isClintAddr
+    io.dmem.reqWrite := backDmem.reqWrite
+    io.dmem.reqAddr  := backDmem.reqAddr
+    io.dmem.reqWdata := backDmem.reqWdata
+    io.dmem.reqWmask := backDmem.reqWmask
+
+    backDmem.reqReady  := Mux(isClintAddr, clint.io.bus.reqReady, io.dmem.reqReady)
+    backDmem.respValid := Mux(clintRespPending, clint.io.bus.respValid, io.dmem.respValid)
+    backDmem.respRdata := Mux(clintRespPending, clint.io.bus.respRdata, io.dmem.respRdata)
+  }
 }

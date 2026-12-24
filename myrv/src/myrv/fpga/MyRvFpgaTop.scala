@@ -61,7 +61,8 @@ class MyRvFpgaTop(
       (BigInt(effWidth & 0x7) << 25) |
       (BigInt(if (cfg.enableStoreBuffer) 1 else 0) << 28) |
       (BigInt(if (cfg.cache.enablePrefetch) 1 else 0) << 29) |
-      (BigInt(if (useBootRom) 1 else 0) << 30)
+      (BigInt(if (useBootRom) 1 else 0) << 30) |
+      (BigInt(if (cfg.enableKeccakAccel) 1 else 0) << 31)
 
   // 2-stage reset synchronizer
   val rstSync1 = RegNext(reset.asBool, true.B)

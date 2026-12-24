@@ -187,6 +187,7 @@ int main(void) {
   uint32_t width    = (info >> 25) & 7u;
   uint32_t has_sb   = (info >> 28) & 1u;
   uint32_t has_pf   = (info >> 29) & 1u;
+  uint32_t has_kcck = (info >> 31) & 1u;
 
   if (ram_kb == 0u) ram_kb = 512u;
   uint32_t ram_bytes = ram_kb * 1024u;
@@ -204,6 +205,8 @@ int main(void) {
   uart_put_dec(has_sb);
   uart_puts(" | PF=");
   uart_put_dec(has_pf);
+  uart_puts(" | KECCAK=");
+  uart_put_dec(has_kcck);
   uart_puts("\r\n");
 
   int fail = 0;

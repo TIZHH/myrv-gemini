@@ -16,6 +16,7 @@ object EmitVerilog extends App {
   var cacheCfg: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16)
   var enablePrefetch    = false
   var enableStoreBuffer = true
+  var enableKeccakAccel = true
   var initHexFile    = ""
   var tohostAddr     = BigInt("80001000", 16)
   var uartDiv        = 434 // 50 MHz / 115200 baud
@@ -106,6 +107,15 @@ object EmitVerilog extends App {
             sys.exit(1)
         }
         i += 2
+      case "--keccak" if i + 1 < args.length =>
+        args(i + 1) match {
+          case "on"  => enableKeccakAccel = true
+          case "off" => enableKeccakAccel = false
+          case other =>
+            System.err.println(s"Unknown --keccak mode: $other (expected on|off)")
+            sys.exit(1)
+        }
+        i += 2
       case other =>
         System.err.println(s"Unknown argument: $other")
         sys.exit(1)
@@ -119,7 +129,8 @@ object EmitVerilog extends App {
     bpMode = bpMode,
     phtEntries = phtEntries,
     cache = cacheCfg.copy(enablePrefetch = enablePrefetch),
-    enableStoreBuffer = enableStoreBuffer
+    enableStoreBuffer = enableStoreBuffer,
+    enableKeccakAccel = enableKeccakAccel
   )
 
   val firtoolOpts = Array(

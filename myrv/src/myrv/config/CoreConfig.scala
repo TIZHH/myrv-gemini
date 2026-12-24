@@ -36,7 +36,8 @@ case class CoreConfig(
   phtEntries: Int = 512,
   rasEntries: Int = 8,
   cache: CacheConfig = CacheConfig(enabled = true, sets = 32, ways = 2, lineBytes = 16),
-  enableStoreBuffer: Boolean = true
+  enableStoreBuffer: Boolean = true,
+  enableKeccakAccel: Boolean = true
 ) {
   require(issueWidth == 1 || issueWidth == 2, "issueWidth must be 1 or 2")
 }

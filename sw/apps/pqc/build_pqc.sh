@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build all 6 NIST PQC FPGA binaries (ML-KEM-512/768/1024 + ML-DSA-44/65/87) + demo_hello.bin
+# Build all 6 NIST PQC FPGA binaries in BOTH Pure-SW and HW-Keccak modes + demo_hello.bin
 # into fpga/prodigy/pqc_bins/ AND run x86 native golden reference verification!
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -26,14 +26,21 @@ echo "=== 1. Building demo_hello.bin ==="
 for v in 512 768 1024; do
   name="ml_kem_${v}"
   src="sw/apps/pqc/pqclean/ml-kem-${v}"
-  echo "=== Building ${name} (RISC-V FPGA + x86 Golden) ==="
+  echo "=== Building ${name} (SW + HW-Keccak + x86 Golden) ==="
   "$RV_CC" "${RV_FLAGS[@]}" -DKEM_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
     sw/fpga/fpga_crt0.S sw/common/runtime.c \
     sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
     sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
     sw/apps/pqc/bench_kem.c -lgcc -o "$TMP_DIR/${name}.elf"
   "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}.elf" "$OUT_BIN/${name}.bin"
-  "$RV_SIZE" "$TMP_DIR/${name}.elf"
+
+  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DKEM_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
+    sw/fpga/fpga_crt0.S sw/common/runtime.c \
+    sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
+    sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
+    sw/apps/pqc/bench_kem.c -lgcc -o "$TMP_DIR/${name}_hwk.elf"
+  "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}_hwk.elf" "$OUT_BIN/${name}_hwk.bin"
+  "$RV_SIZE" "$TMP_DIR/${name}.elf" "$TMP_DIR/${name}_hwk.elf"
 
   gcc -O2 -DHOST_BENCH -DKEM_VARIANT="${v}" -Isw/apps/pqc -Isw/apps/pqc/pqclean/common -I"$src" \
     sw/apps/pqc/pqc_randombytes.c sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
@@ -44,14 +51,21 @@ done
 for v in 44 65 87; do
   name="ml_dsa_${v}"
   src="sw/apps/pqc/pqclean/ml-dsa-${v}"
-  echo "=== Building ${name} (RISC-V FPGA + x86 Golden) ==="
+  echo "=== Building ${name} (SW + HW-Keccak + x86 Golden) ==="
   "$RV_CC" "${RV_FLAGS[@]}" -DDSA_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
     sw/fpga/fpga_crt0.S sw/common/runtime.c \
     sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
     sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
     sw/apps/pqc/bench_dsa.c -lgcc -o "$TMP_DIR/${name}.elf"
   "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}.elf" "$OUT_BIN/${name}.bin"
-  "$RV_SIZE" "$TMP_DIR/${name}.elf"
+
+  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DDSA_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
+    sw/fpga/fpga_crt0.S sw/common/runtime.c \
+    sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
+    sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
+    sw/apps/pqc/bench_dsa.c -lgcc -o "$TMP_DIR/${name}_hwk.elf"
+  "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}_hwk.elf" "$OUT_BIN/${name}_hwk.bin"
+  "$RV_SIZE" "$TMP_DIR/${name}.elf" "$TMP_DIR/${name}_hwk.elf"
 
   gcc -O2 -DHOST_BENCH -DDSA_VARIANT="${v}" -Isw/apps/pqc -Isw/apps/pqc/pqclean/common -I"$src" \
     sw/apps/pqc/pqc_randombytes.c sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \

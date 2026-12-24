@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run all 6 NIST PQC benchmarks (ML-KEM-512/768/1024 + ML-DSA-44/65/87) back-to-back on MyRV FPGA over UART."""
+"""Run NIST PQC benchmarks (Pure-SW and/or HW-Keccak) back-to-back on MyRV FPGA over UART."""
 import argparse
 import os
 import select
@@ -11,14 +11,23 @@ import tty
 import zlib
 from pathlib import Path
 
-DEFAULT_SUITE = [
-    ("demo_hello.bin",  "[hello_c] OK!",        5.0),
-    ("ml_kem_512.bin",  "ML-KEM-512",          10.0),
-    ("ml_kem_768.bin",  "ML-KEM-768",          10.0),
-    ("ml_kem_1024.bin", "ML-KEM-1024",         10.0),
-    ("ml_dsa_44.bin",   "ML-DSA-44",           15.0),
-    ("ml_dsa_65.bin",   "ML-DSA-65",           20.0),
-    ("ml_dsa_87.bin",   "ML-DSA-87",           25.0),
+SW_SUITE = [
+    ("demo_hello.bin",  5.0),
+    ("ml_kem_512.bin",  10.0),
+    ("ml_kem_768.bin",  10.0),
+    ("ml_kem_1024.bin", 10.0),
+    ("ml_dsa_44.bin",   15.0),
+    ("ml_dsa_65.bin",   20.0),
+    ("ml_dsa_87.bin",   25.0),
+]
+
+HWK_SUITE = [
+    ("ml_kem_512_hwk.bin",  10.0),
+    ("ml_kem_768_hwk.bin",  10.0),
+    ("ml_kem_1024_hwk.bin", 10.0),
+    ("ml_dsa_44_hwk.bin",   15.0),
+    ("ml_dsa_65_hwk.bin",   20.0),
+    ("ml_dsa_87_hwk.bin",   25.0),
 ]
 
 
@@ -54,7 +63,6 @@ def run_one(fd, bin_path, timeout, load_addr=0x80000000):
     crc = zlib.crc32(payload) & 0xFFFFFFFF
     frame = b"MYRV" + struct.pack("<III", load_addr, len(payload), crc) + payload
 
-    # Drain any stale READY beacons before upload
     termios.tcflush(fd, termios.TCIFLUSH)
     print(f"\n>>> Uploading {bin_path.name} ({len(payload)} bytes, crc=0x{crc:08x})...", flush=True)
     write_all(fd, frame)
@@ -83,16 +91,25 @@ def run_one(fd, bin_path, timeout, load_addr=0x80000000):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("port", help="Serial device, e.g. /dev/ttyUSB0")
+    ap.add_argument("--mode", choices=["hwk", "sw", "both"], default="hwk",
+                    help="hwk=HW-Keccak accelerated (default), sw=pure software, both=side-by-side")
     ap.add_argument("--bins-dir", default=str(Path(__file__).resolve().parent / "pqc_bins"))
     ap.add_argument("--only", help="Optional substring filter, e.g. ml_kem_768")
     args = ap.parse_args()
+
+    if args.mode == "sw":
+        suite = SW_SUITE
+    elif args.mode == "hwk":
+        suite = HWK_SUITE
+    else:
+        suite = SW_SUITE + HWK_SUITE
 
     bins_dir = Path(args.bins_dir)
     fd, prev = open_serial(args.port)
     passed = 0
     failed = 0
     try:
-        for fname, _, timeout in DEFAULT_SUITE:
+        for fname, timeout in suite:
             if args.only and args.only not in fname:
                 continue
             path = bins_dir / fname
@@ -110,7 +127,7 @@ def main():
         termios.tcsetattr(fd, termios.TCSANOW, prev)
         os.close(fd)
 
-    print(f"\n=== PQC Hardware Suite Summary: {passed} passed, {failed} failed ===")
+    print(f"\n=== PQC Hardware Suite ({args.mode}) Summary: {passed} passed, {failed} failed ===")
     sys.exit(0 if failed == 0 and passed > 0 else 1)
 
 

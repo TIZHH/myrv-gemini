@@ -12,6 +12,9 @@
 
 #include "fips202.h"
 #include "pqc_prof.h"
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+#include "keccak_drv.h"
+#endif
 
 #define NROUNDS 24
 #define ROL(a, offset) (((a) << (offset)) ^ ((a) >> (64 - (offset))))
@@ -73,6 +76,11 @@ static const uint64_t KeccakF_RoundConstants[NROUNDS] = {
  **************************************************/
 static void KeccakF1600_StatePermute(uint64_t *state) {
     PQC_PROF_KECCAK_ENTER();
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    keccak_hw_permute(state);
+    PQC_PROF_KECCAK_EXIT();
+}
+#else
     int round;
 
     uint64_t Aba, Abe, Abi, Abo, Abu;
@@ -335,6 +343,7 @@ static void KeccakF1600_StatePermute(uint64_t *state) {
     state[24] = Asu;
     PQC_PROF_KECCAK_EXIT();
 }
+#endif
 
 /*************************************************
  * Name:        keccak_absorb

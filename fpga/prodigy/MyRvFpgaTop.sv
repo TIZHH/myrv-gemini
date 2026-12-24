@@ -73007,6 +73007,637 @@ module DCache(
   assign io_missPulse = ~_GEN_2 & _GEN_0 & ~hit;
 endmodule
 
+module KeccakAccel(
+  input         clock,
+                reset,
+                io_bus_reqValid,
+  output        io_bus_reqReady,
+  input         io_bus_reqWrite,
+  input  [31:0] io_bus_reqAddr,
+                io_bus_reqWdata,
+  input  [3:0]  io_bus_reqWmask,
+  output        io_bus_respValid,
+  output [31:0] io_bus_respRdata
+);
+
+  reg  [63:0] state_0;
+  reg  [63:0] state_1;
+  reg  [63:0] state_2;
+  reg  [63:0] state_3;
+  reg  [63:0] state_4;
+  reg  [63:0] state_5;
+  reg  [63:0] state_6;
+  reg  [63:0] state_7;
+  reg  [63:0] state_8;
+  reg  [63:0] state_9;
+  reg  [63:0] state_10;
+  reg  [63:0] state_11;
+  reg  [63:0] state_12;
+  reg  [63:0] state_13;
+  reg  [63:0] state_14;
+  reg  [63:0] state_15;
+  reg  [63:0] state_16;
+  reg  [63:0] state_17;
+  reg  [63:0] state_18;
+  reg  [63:0] state_19;
+  reg  [63:0] state_20;
+  reg  [63:0] state_21;
+  reg  [63:0] state_22;
+  reg  [63:0] state_23;
+  reg  [63:0] state_24;
+  reg         busy;
+  reg  [4:0]  round;
+  reg  [63:0] casez_tmp;
+  always_comb begin
+    casez (round)
+      5'b00000:
+        casez_tmp = 64'h1;
+      5'b00001:
+        casez_tmp = 64'h8082;
+      5'b00010:
+        casez_tmp = 64'h800000000000808A;
+      5'b00011:
+        casez_tmp = 64'h8000000080008000;
+      5'b00100:
+        casez_tmp = 64'h808B;
+      5'b00101:
+        casez_tmp = 64'h80000001;
+      5'b00110:
+        casez_tmp = 64'h8000000080008081;
+      5'b00111:
+        casez_tmp = 64'h8000000000008009;
+      5'b01000:
+        casez_tmp = 64'h8A;
+      5'b01001:
+        casez_tmp = 64'h88;
+      5'b01010:
+        casez_tmp = 64'h80008009;
+      5'b01011:
+        casez_tmp = 64'h8000000A;
+      5'b01100:
+        casez_tmp = 64'h8000808B;
+      5'b01101:
+        casez_tmp = 64'h800000000000008B;
+      5'b01110:
+        casez_tmp = 64'h8000000000008089;
+      5'b01111:
+        casez_tmp = 64'h8000000000008003;
+      5'b10000:
+        casez_tmp = 64'h8000000000008002;
+      5'b10001:
+        casez_tmp = 64'h8000000000000080;
+      5'b10010:
+        casez_tmp = 64'h800A;
+      5'b10011:
+        casez_tmp = 64'h800000008000000A;
+      5'b10100:
+        casez_tmp = 64'h8000000080008081;
+      5'b10101:
+        casez_tmp = 64'h8000000000008080;
+      5'b10110:
+        casez_tmp = 64'h80000001;
+      5'b10111:
+        casez_tmp = 64'h8000000080008008;
+      5'b11000:
+        casez_tmp = 64'h1;
+      5'b11001:
+        casez_tmp = 64'h1;
+      5'b11010:
+        casez_tmp = 64'h1;
+      5'b11011:
+        casez_tmp = 64'h1;
+      5'b11100:
+        casez_tmp = 64'h1;
+      5'b11101:
+        casez_tmp = 64'h1;
+      5'b11110:
+        casez_tmp = 64'h1;
+      default:
+        casez_tmp = 64'h1;
+    endcase
+  end // always_comb
+  wire        isStateIdx = io_bus_reqAddr[7:2] < 6'h32;
+  wire        isCtrlAddr = ~(io_bus_reqAddr[8]) & io_bus_reqAddr[7:2] == 6'h34;
+  wire        io_bus_reqReady_0 = ~busy | io_bus_reqValid & ~io_bus_reqWrite & isCtrlAddr;
+  reg         respValidReg;
+  reg  [31:0] respDataReg;
+  reg  [63:0] casez_tmp_0;
+  always_comb begin
+    casez (isStateIdx ? io_bus_reqAddr[7:3] : 5'h0)
+      5'b00000:
+        casez_tmp_0 = state_0;
+      5'b00001:
+        casez_tmp_0 = state_1;
+      5'b00010:
+        casez_tmp_0 = state_2;
+      5'b00011:
+        casez_tmp_0 = state_3;
+      5'b00100:
+        casez_tmp_0 = state_4;
+      5'b00101:
+        casez_tmp_0 = state_5;
+      5'b00110:
+        casez_tmp_0 = state_6;
+      5'b00111:
+        casez_tmp_0 = state_7;
+      5'b01000:
+        casez_tmp_0 = state_8;
+      5'b01001:
+        casez_tmp_0 = state_9;
+      5'b01010:
+        casez_tmp_0 = state_10;
+      5'b01011:
+        casez_tmp_0 = state_11;
+      5'b01100:
+        casez_tmp_0 = state_12;
+      5'b01101:
+        casez_tmp_0 = state_13;
+      5'b01110:
+        casez_tmp_0 = state_14;
+      5'b01111:
+        casez_tmp_0 = state_15;
+      5'b10000:
+        casez_tmp_0 = state_16;
+      5'b10001:
+        casez_tmp_0 = state_17;
+      5'b10010:
+        casez_tmp_0 = state_18;
+      5'b10011:
+        casez_tmp_0 = state_19;
+      5'b10100:
+        casez_tmp_0 = state_20;
+      5'b10101:
+        casez_tmp_0 = state_21;
+      5'b10110:
+        casez_tmp_0 = state_22;
+      5'b10111:
+        casez_tmp_0 = state_23;
+      5'b11000:
+        casez_tmp_0 = state_24;
+      5'b11001:
+        casez_tmp_0 = state_0;
+      5'b11010:
+        casez_tmp_0 = state_0;
+      5'b11011:
+        casez_tmp_0 = state_0;
+      5'b11100:
+        casez_tmp_0 = state_0;
+      5'b11101:
+        casez_tmp_0 = state_0;
+      5'b11110:
+        casez_tmp_0 = state_0;
+      default:
+        casez_tmp_0 = state_0;
+    endcase
+  end // always_comb
+  wire        _GEN = isStateIdx & ~busy;
+  wire [63:0] c_0 = state_0 ^ state_5 ^ state_10 ^ state_15 ^ state_20;
+  wire [63:0] c_1 = state_1 ^ state_6 ^ state_11 ^ state_16 ^ state_21;
+  wire [63:0] c_2 = state_2 ^ state_7 ^ state_12 ^ state_17 ^ state_22;
+  wire [63:0] c_3 = state_3 ^ state_8 ^ state_13 ^ state_18 ^ state_23;
+  wire [63:0] c_4 = state_4 ^ state_9 ^ state_14 ^ state_19 ^ state_24;
+  wire [63:0] d_0 = c_4 ^ {c_1[62:0], c_1[63]};
+  wire [63:0] d_1 = c_0 ^ {c_2[62:0], c_2[63]};
+  wire [63:0] d_2 = c_1 ^ {c_3[62:0], c_3[63]};
+  wire [63:0] d_3 = c_2 ^ {c_4[62:0], c_4[63]};
+  wire [63:0] d_4 = c_3 ^ {c_0[62:0], c_0[63]};
+  wire [63:0] t = state_0 ^ d_0;
+  wire [63:0] t_1 = state_1 ^ d_1;
+  wire [63:0] rot = {t_1[62:0], t_1[63]};
+  wire [63:0] t_2 = state_2 ^ d_2;
+  wire [63:0] rot_1 = {t_2[1:0], t_2[63:2]};
+  wire [63:0] t_3 = state_3 ^ d_3;
+  wire [63:0] rot_2 = {t_3[35:0], t_3[63:36]};
+  wire [63:0] t_4 = state_4 ^ d_4;
+  wire [63:0] rot_3 = {t_4[36:0], t_4[63:37]};
+  wire [63:0] t_5 = state_5 ^ d_0;
+  wire [63:0] rot_4 = {t_5[27:0], t_5[63:28]};
+  wire [63:0] t_6 = state_6 ^ d_1;
+  wire [63:0] rot_5 = {t_6[19:0], t_6[63:20]};
+  wire [63:0] t_7 = state_7 ^ d_2;
+  wire [63:0] rot_6 = {t_7[57:0], t_7[63:58]};
+  wire [63:0] t_8 = state_8 ^ d_3;
+  wire [63:0] rot_7 = {t_8[8:0], t_8[63:9]};
+  wire [63:0] t_9 = state_9 ^ d_4;
+  wire [63:0] rot_8 = {t_9[43:0], t_9[63:44]};
+  wire [63:0] t_10 = state_10 ^ d_0;
+  wire [63:0] rot_9 = {t_10[60:0], t_10[63:61]};
+  wire [63:0] t_11 = state_11 ^ d_1;
+  wire [63:0] rot_10 = {t_11[53:0], t_11[63:54]};
+  wire [63:0] t_12 = state_12 ^ d_2;
+  wire [63:0] rot_11 = {t_12[20:0], t_12[63:21]};
+  wire [63:0] t_13 = state_13 ^ d_3;
+  wire [63:0] rot_12 = {t_13[38:0], t_13[63:39]};
+  wire [63:0] t_14 = state_14 ^ d_4;
+  wire [63:0] rot_13 = {t_14[24:0], t_14[63:25]};
+  wire [63:0] t_15 = state_15 ^ d_0;
+  wire [63:0] rot_14 = {t_15[22:0], t_15[63:23]};
+  wire [63:0] t_16 = state_16 ^ d_1;
+  wire [63:0] rot_15 = {t_16[18:0], t_16[63:19]};
+  wire [63:0] t_17 = state_17 ^ d_2;
+  wire [63:0] rot_16 = {t_17[48:0], t_17[63:49]};
+  wire [63:0] t_18 = state_18 ^ d_3;
+  wire [63:0] rot_17 = {t_18[42:0], t_18[63:43]};
+  wire [63:0] t_19 = state_19 ^ d_4;
+  wire [63:0] rot_18 = {t_19[55:0], t_19[63:56]};
+  wire [63:0] t_20 = state_20 ^ d_0;
+  wire [63:0] rot_19 = {t_20[45:0], t_20[63:46]};
+  wire [63:0] t_21 = state_21 ^ d_1;
+  wire [63:0] rot_20 = {t_21[61:0], t_21[63:62]};
+  wire [63:0] t_22 = state_22 ^ d_2;
+  wire [63:0] rot_21 = {t_22[2:0], t_22[63:3]};
+  wire [63:0] t_23 = state_23 ^ d_3;
+  wire [63:0] rot_22 = {t_23[7:0], t_23[63:8]};
+  wire [63:0] t_24 = state_24 ^ d_4;
+  wire [63:0] rot_23 = {t_24[49:0], t_24[63:50]};
+  wire [63:0] nextState_0 = t ^ ~rot_5 & rot_11 ^ casez_tmp;
+  wire [63:0] chi_1 = rot_5 ^ ~rot_11 & rot_17;
+  wire [63:0] chi_2 = rot_11 ^ ~rot_17 & rot_23;
+  wire [63:0] chi_3 = rot_17 ^ ~rot_23 & t;
+  wire [63:0] chi_4 = rot_23 ^ ~t & rot_5;
+  wire [63:0] chi_5 = rot_2 ^ ~rot_8 & rot_9;
+  wire [63:0] chi_6 = rot_8 ^ ~rot_9 & rot_15;
+  wire [63:0] chi_7 = rot_9 ^ ~rot_15 & rot_21;
+  wire [63:0] chi_8 = rot_15 ^ ~rot_21 & rot_2;
+  wire [63:0] chi_9 = rot_21 ^ ~rot_2 & rot_8;
+  wire [63:0] chi_10 = rot ^ ~rot_6 & rot_12;
+  wire [63:0] chi_11 = rot_6 ^ ~rot_12 & rot_18;
+  wire [63:0] chi_12 = rot_12 ^ ~rot_18 & rot_19;
+  wire [63:0] chi_13 = rot_18 ^ ~rot_19 & rot;
+  wire [63:0] chi_14 = rot_19 ^ ~rot & rot_6;
+  wire [63:0] chi_15 = rot_3 ^ ~rot_4 & rot_10;
+  wire [63:0] chi_16 = rot_4 ^ ~rot_10 & rot_16;
+  wire [63:0] chi_17 = rot_10 ^ ~rot_16 & rot_22;
+  wire [63:0] chi_18 = rot_16 ^ ~rot_22 & rot_3;
+  wire [63:0] chi_19 = rot_22 ^ ~rot_3 & rot_4;
+  wire [63:0] chi_20 = rot_1 ^ ~rot_7 & rot_13;
+  wire [63:0] chi_21 = rot_7 ^ ~rot_13 & rot_14;
+  wire [63:0] chi_22 = rot_13 ^ ~rot_14 & rot_20;
+  wire [63:0] chi_23 = rot_14 ^ ~rot_20 & rot_1;
+  wire [63:0] chi_24 = rot_20 ^ ~rot_1 & rot_7;
+  wire [31:0] curWord = io_bus_reqAddr[2] ? casez_tmp_0[63:32] : casez_tmp_0[31:0];
+  wire        _GEN_0 = round == 5'h17;
+  wire        _GEN_1 = ~(busy & _GEN_0) & busy;
+  wire        _GEN_2 = io_bus_reqValid & io_bus_reqReady_0;
+  wire [31:0] updatedWord =
+    io_bus_reqAddr[8]
+      ? curWord
+        ^ {io_bus_reqWmask[3] ? io_bus_reqWdata[31:24] : 8'h0,
+           io_bus_reqWmask[2] ? io_bus_reqWdata[23:16] : 8'h0,
+           io_bus_reqWmask[1] ? io_bus_reqWdata[15:8] : 8'h0,
+           io_bus_reqWmask[0] ? io_bus_reqWdata[7:0] : 8'h0}
+      : {io_bus_reqWmask[3] ? io_bus_reqWdata[31:24] : curWord[31:24],
+         io_bus_reqWmask[2] ? io_bus_reqWdata[23:16] : curWord[23:16],
+         io_bus_reqWmask[1] ? io_bus_reqWdata[15:8] : curWord[15:8],
+         io_bus_reqWmask[0] ? io_bus_reqWdata[7:0] : curWord[7:0]};
+  wire [63:0] _updatedLane_T_1 = {updatedWord, casez_tmp_0[31:0]};
+  wire [63:0] _updatedLane_T_3 = {casez_tmp_0[63:32], updatedWord};
+  always @(posedge clock) begin
+    if (reset) begin
+      state_0 <= 64'h0;
+      state_1 <= 64'h0;
+      state_2 <= 64'h0;
+      state_3 <= 64'h0;
+      state_4 <= 64'h0;
+      state_5 <= 64'h0;
+      state_6 <= 64'h0;
+      state_7 <= 64'h0;
+      state_8 <= 64'h0;
+      state_9 <= 64'h0;
+      state_10 <= 64'h0;
+      state_11 <= 64'h0;
+      state_12 <= 64'h0;
+      state_13 <= 64'h0;
+      state_14 <= 64'h0;
+      state_15 <= 64'h0;
+      state_16 <= 64'h0;
+      state_17 <= 64'h0;
+      state_18 <= 64'h0;
+      state_19 <= 64'h0;
+      state_20 <= 64'h0;
+      state_21 <= 64'h0;
+      state_22 <= 64'h0;
+      state_23 <= 64'h0;
+      state_24 <= 64'h0;
+      busy <= 1'h0;
+      round <= 5'h0;
+      respValidReg <= 1'h0;
+      respDataReg <= 32'h0;
+    end
+    else begin
+      if (_GEN_2 & io_bus_reqWrite) begin
+        if (isCtrlAddr) begin
+          if (io_bus_reqWdata[1]) begin
+            state_0 <= 64'h0;
+            state_1 <= 64'h0;
+            state_2 <= 64'h0;
+            state_3 <= 64'h0;
+            state_4 <= 64'h0;
+            state_5 <= 64'h0;
+            state_6 <= 64'h0;
+            state_7 <= 64'h0;
+            state_8 <= 64'h0;
+            state_9 <= 64'h0;
+            state_10 <= 64'h0;
+            state_11 <= 64'h0;
+            state_12 <= 64'h0;
+            state_13 <= 64'h0;
+            state_14 <= 64'h0;
+            state_15 <= 64'h0;
+            state_16 <= 64'h0;
+            state_17 <= 64'h0;
+            state_18 <= 64'h0;
+            state_19 <= 64'h0;
+            state_20 <= 64'h0;
+            state_21 <= 64'h0;
+            state_22 <= 64'h0;
+            state_23 <= 64'h0;
+            state_24 <= 64'h0;
+          end
+          else if (busy) begin
+            state_0 <= nextState_0;
+            state_1 <= chi_1;
+            state_2 <= chi_2;
+            state_3 <= chi_3;
+            state_4 <= chi_4;
+            state_5 <= chi_5;
+            state_6 <= chi_6;
+            state_7 <= chi_7;
+            state_8 <= chi_8;
+            state_9 <= chi_9;
+            state_10 <= chi_10;
+            state_11 <= chi_11;
+            state_12 <= chi_12;
+            state_13 <= chi_13;
+            state_14 <= chi_14;
+            state_15 <= chi_15;
+            state_16 <= chi_16;
+            state_17 <= chi_17;
+            state_18 <= chi_18;
+            state_19 <= chi_19;
+            state_20 <= chi_20;
+            state_21 <= chi_21;
+            state_22 <= chi_22;
+            state_23 <= chi_23;
+            state_24 <= chi_24;
+          end
+        end
+        else begin
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h0) begin
+            if (io_bus_reqAddr[2])
+              state_0 <= _updatedLane_T_1;
+            else
+              state_0 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_0 <= nextState_0;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h1) begin
+            if (io_bus_reqAddr[2])
+              state_1 <= _updatedLane_T_1;
+            else
+              state_1 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_1 <= chi_1;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h2) begin
+            if (io_bus_reqAddr[2])
+              state_2 <= _updatedLane_T_1;
+            else
+              state_2 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_2 <= chi_2;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h3) begin
+            if (io_bus_reqAddr[2])
+              state_3 <= _updatedLane_T_1;
+            else
+              state_3 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_3 <= chi_3;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h4) begin
+            if (io_bus_reqAddr[2])
+              state_4 <= _updatedLane_T_1;
+            else
+              state_4 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_4 <= chi_4;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h5) begin
+            if (io_bus_reqAddr[2])
+              state_5 <= _updatedLane_T_1;
+            else
+              state_5 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_5 <= chi_5;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h6) begin
+            if (io_bus_reqAddr[2])
+              state_6 <= _updatedLane_T_1;
+            else
+              state_6 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_6 <= chi_6;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h7) begin
+            if (io_bus_reqAddr[2])
+              state_7 <= _updatedLane_T_1;
+            else
+              state_7 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_7 <= chi_7;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h8) begin
+            if (io_bus_reqAddr[2])
+              state_8 <= _updatedLane_T_1;
+            else
+              state_8 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_8 <= chi_8;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h9) begin
+            if (io_bus_reqAddr[2])
+              state_9 <= _updatedLane_T_1;
+            else
+              state_9 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_9 <= chi_9;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hA) begin
+            if (io_bus_reqAddr[2])
+              state_10 <= _updatedLane_T_1;
+            else
+              state_10 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_10 <= chi_10;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hB) begin
+            if (io_bus_reqAddr[2])
+              state_11 <= _updatedLane_T_1;
+            else
+              state_11 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_11 <= chi_11;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hC) begin
+            if (io_bus_reqAddr[2])
+              state_12 <= _updatedLane_T_1;
+            else
+              state_12 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_12 <= chi_12;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hD) begin
+            if (io_bus_reqAddr[2])
+              state_13 <= _updatedLane_T_1;
+            else
+              state_13 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_13 <= chi_13;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hE) begin
+            if (io_bus_reqAddr[2])
+              state_14 <= _updatedLane_T_1;
+            else
+              state_14 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_14 <= chi_14;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'hF) begin
+            if (io_bus_reqAddr[2])
+              state_15 <= _updatedLane_T_1;
+            else
+              state_15 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_15 <= chi_15;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h10) begin
+            if (io_bus_reqAddr[2])
+              state_16 <= _updatedLane_T_1;
+            else
+              state_16 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_16 <= chi_16;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h11) begin
+            if (io_bus_reqAddr[2])
+              state_17 <= _updatedLane_T_1;
+            else
+              state_17 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_17 <= chi_17;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h12) begin
+            if (io_bus_reqAddr[2])
+              state_18 <= _updatedLane_T_1;
+            else
+              state_18 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_18 <= chi_18;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h13) begin
+            if (io_bus_reqAddr[2])
+              state_19 <= _updatedLane_T_1;
+            else
+              state_19 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_19 <= chi_19;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h14) begin
+            if (io_bus_reqAddr[2])
+              state_20 <= _updatedLane_T_1;
+            else
+              state_20 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_20 <= chi_20;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h15) begin
+            if (io_bus_reqAddr[2])
+              state_21 <= _updatedLane_T_1;
+            else
+              state_21 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_21 <= chi_21;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h16) begin
+            if (io_bus_reqAddr[2])
+              state_22 <= _updatedLane_T_1;
+            else
+              state_22 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_22 <= chi_22;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h17) begin
+            if (io_bus_reqAddr[2])
+              state_23 <= _updatedLane_T_1;
+            else
+              state_23 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_23 <= chi_23;
+          if (_GEN & io_bus_reqAddr[7:3] == 5'h18) begin
+            if (io_bus_reqAddr[2])
+              state_24 <= _updatedLane_T_1;
+            else
+              state_24 <= _updatedLane_T_3;
+          end
+          else if (busy)
+            state_24 <= chi_24;
+        end
+      end
+      else if (busy) begin
+        state_0 <= nextState_0;
+        state_1 <= chi_1;
+        state_2 <= chi_2;
+        state_3 <= chi_3;
+        state_4 <= chi_4;
+        state_5 <= chi_5;
+        state_6 <= chi_6;
+        state_7 <= chi_7;
+        state_8 <= chi_8;
+        state_9 <= chi_9;
+        state_10 <= chi_10;
+        state_11 <= chi_11;
+        state_12 <= chi_12;
+        state_13 <= chi_13;
+        state_14 <= chi_14;
+        state_15 <= chi_15;
+        state_16 <= chi_16;
+        state_17 <= chi_17;
+        state_18 <= chi_18;
+        state_19 <= chi_19;
+        state_20 <= chi_20;
+        state_21 <= chi_21;
+        state_22 <= chi_22;
+        state_23 <= chi_23;
+        state_24 <= chi_24;
+      end
+      if (_GEN_2 & io_bus_reqWrite & isCtrlAddr)
+        busy <= ~(io_bus_reqWdata[1]) & (io_bus_reqWdata[0] | _GEN_1);
+      else
+        busy <= _GEN_1;
+      if (_GEN_2 & io_bus_reqWrite & isCtrlAddr
+          & (io_bus_reqWdata[1] | io_bus_reqWdata[0]))
+        round <= 5'h0;
+      else if (busy) begin
+        if (_GEN_0)
+          round <= 5'h0;
+        else
+          round <= round + 5'h1;
+      end
+      respValidReg <= _GEN_2;
+      if (_GEN_2)
+        respDataReg <=
+          io_bus_reqWrite
+            ? 32'h0
+            : isCtrlAddr ? {31'h0, busy} : isStateIdx ? curWord : 32'h0;
+    end
+  end // always @(posedge)
+  assign io_bus_reqReady = io_bus_reqReady_0;
+  assign io_bus_respValid = respValidReg;
+  assign io_bus_respRdata = respDataReg;
+endmodule
+
 module MyRvSocTop(
   input         clock,
                 reset,
@@ -73024,6 +73655,9 @@ module MyRvSocTop(
   input  [31:0] io_dmem_respRdata
 );
 
+  wire        _keccak_io_bus_reqReady;
+  wire        _keccak_io_bus_respValid;
+  wire [31:0] _keccak_io_bus_respRdata;
   wire        _dcache_io_cpu_reqReady;
   wire        _dcache_io_cpu_respValid;
   wire [31:0] _dcache_io_cpu_respRdata;
@@ -73032,6 +73666,7 @@ module MyRvSocTop(
   wire        _dcache_io_mem_reqWrite;
   wire [31:0] _dcache_io_mem_reqAddr;
   wire [31:0] _dcache_io_mem_reqWdata;
+  wire [3:0]  _dcache_io_mem_reqWmask;
   wire        _dcache_io_missPulse;
   wire        _icache_io_cpu_reqReady;
   wire        _icache_io_cpu_respValid;
@@ -73063,12 +73698,21 @@ module MyRvSocTop(
   wire        isClintAddr = _dcache_io_mem_reqAddr[31:16] == 16'h200;
   reg         clintRespPending;
   wire        _clint_io_bus_reqValid_T = _dcache_io_mem_reqValid & isClintAddr;
+  wire        isKeccakAddr = _dcache_io_mem_reqAddr[31:16] == 16'h1001;
+  reg         keccakRespPending;
+  wire        _keccak_io_bus_reqValid_T = _dcache_io_mem_reqValid & isKeccakAddr;
   always @(posedge clock) begin
-    if (reset)
+    if (reset) begin
       clintRespPending <= 1'h0;
-    else
+      keccakRespPending <= 1'h0;
+    end
+    else begin
       clintRespPending <=
         _clint_io_bus_reqValid_T | ~_clint_io_bus_respValid & clintRespPending;
+      keccakRespPending <=
+        _keccak_io_bus_reqValid_T & _keccak_io_bus_reqReady | ~_keccak_io_bus_respValid
+        & keccakRespPending;
+    end
   end // always @(posedge)
   Clint clint (
     .clock            (clock),
@@ -73160,19 +73804,39 @@ module MyRvSocTop(
     .io_flushReq      (_sb_io_memFlushReq),
     .io_flushDone     (_dcache_io_flushDone),
     .io_mem_reqValid  (_dcache_io_mem_reqValid),
-    .io_mem_reqReady  (isClintAddr | io_dmem_reqReady),
+    .io_mem_reqReady
+      (isClintAddr | (isKeccakAddr ? _keccak_io_bus_reqReady : io_dmem_reqReady)),
     .io_mem_reqWrite  (_dcache_io_mem_reqWrite),
     .io_mem_reqAddr   (_dcache_io_mem_reqAddr),
     .io_mem_reqWdata  (_dcache_io_mem_reqWdata),
-    .io_mem_reqWmask  (io_dmem_reqWmask),
-    .io_mem_respValid (clintRespPending ? _clint_io_bus_respValid : io_dmem_respValid),
-    .io_mem_respRdata (clintRespPending ? _clint_io_bus_respRdata : io_dmem_respRdata),
+    .io_mem_reqWmask  (_dcache_io_mem_reqWmask),
+    .io_mem_respValid
+      (clintRespPending
+         ? _clint_io_bus_respValid
+         : keccakRespPending ? _keccak_io_bus_respValid : io_dmem_respValid),
+    .io_mem_respRdata
+      (clintRespPending
+         ? _clint_io_bus_respRdata
+         : keccakRespPending ? _keccak_io_bus_respRdata : io_dmem_respRdata),
     .io_missPulse     (_dcache_io_missPulse)
   );
-  assign io_dmem_reqValid = _dcache_io_mem_reqValid & ~isClintAddr;
+  KeccakAccel keccak (
+    .clock            (clock),
+    .reset            (reset),
+    .io_bus_reqValid  (_keccak_io_bus_reqValid_T),
+    .io_bus_reqReady  (_keccak_io_bus_reqReady),
+    .io_bus_reqWrite  (_dcache_io_mem_reqWrite),
+    .io_bus_reqAddr   (_dcache_io_mem_reqAddr),
+    .io_bus_reqWdata  (_dcache_io_mem_reqWdata),
+    .io_bus_reqWmask  (_dcache_io_mem_reqWmask),
+    .io_bus_respValid (_keccak_io_bus_respValid),
+    .io_bus_respRdata (_keccak_io_bus_respRdata)
+  );
+  assign io_dmem_reqValid = _dcache_io_mem_reqValid & ~isClintAddr & ~isKeccakAddr;
   assign io_dmem_reqWrite = _dcache_io_mem_reqWrite;
   assign io_dmem_reqAddr = _dcache_io_mem_reqAddr;
   assign io_dmem_reqWdata = _dcache_io_mem_reqWdata;
+  assign io_dmem_reqWmask = _dcache_io_mem_reqWmask;
 endmodule
 
 // VCS coverage exclude_file
@@ -73424,7 +74088,7 @@ module Uart(
           io_bus_reqWrite
             ? 32'h0
             : io_bus_reqAddr[4:2] == 3'h5
-                ? 32'h74100200
+                ? 32'hF4100200
                 : io_bus_reqAddr[4:2] == 3'h4
                     ? {30'h0, failReg, passReg}
                     : io_bus_reqAddr[4:2] == 3'h1
