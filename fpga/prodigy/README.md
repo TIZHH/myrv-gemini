@@ -52,3 +52,13 @@ python3 uart_load.py /dev/ttyUSB0 path/to/app.bin
 ```
 
 程序跑完会自动安全返回 BootROM，随时可以继续下载下一版程序！
+
+## 4. 一键实板跑全套 6 档后量子密码基准（ML-KEM + ML-DSA）
+
+`pqc_bins/` 已预编译好 `demo_hello.bin` 以及全部 6 个 NIST 正式标准算法（`ml_kem_512/768/1024.bin` + `ml_dsa_44/65/87.bin`，每个仅 25–32 KB，无需在板子电脑安装 RISC-V GCC）：
+
+```sh
+python3 run_pqc_suite.py /dev/ttyUSB0
+# 或只跑单个算法：
+python3 run_pqc_suite.py /dev/ttyUSB0 --only ml_kem_768
+```
