@@ -148,6 +148,8 @@ test-fpga:
 		generated/fpga_sim/MyRvFpgaTop.sv sim/fpga_sim_main.cpp
 	$(BUILD_DIR)/VMyRvFpgaTop --uart-div 8 --trace $(SW_BUILD_DIR)/fpga_hello/fpga_uart.fst
 
+FPGA_CORE_ARGS ?= --width 2 --bp tournament
+
 test-fpga-boot:
 	@mkdir -p $(SW_BUILD_DIR)/fpga_boot $(BUILD_DIR)
 	$(RISCV_GCC) -march=rv32im_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib \
@@ -162,7 +164,7 @@ test-fpga-boot:
 		sw/fpga/fpga_crt0.S sw/common/runtime.c sw/apps/hello_c/main.c -lgcc \
 		-o $(SW_BUILD_DIR)/fpga_boot/app_hello.elf
 	$(RISCV_OBJCPY) -O binary $(SW_BUILD_DIR)/fpga_boot/app_hello.elf $(SW_BUILD_DIR)/fpga_boot/app_hello.bin
-	$(MILL) myrv.run --fpga --target-dir generated/fpga_boot_sim --width 2 --bp tournament \
+	$(MILL) myrv.run --fpga --target-dir generated/fpga_boot_sim $(FPGA_CORE_ARGS) \
 		--cache 16k --sb on --prefetch on --ram-kb 512 --bootrom-kb 16 \
 		--uart-div 8 --init-hex $(CURDIR)/$(SW_BUILD_DIR)/fpga_boot/bootrom.hex
 	$(VERILATOR) --cc --exe --build --trace-fst -j 0 \

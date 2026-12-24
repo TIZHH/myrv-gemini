@@ -1,77 +1,54 @@
 # MyRV PQC-SoC v2 · Single VU Prodigy (XCVU440) 上板包
 
-本目录包含可直接提交给 Vivado 综合的完整 RTL 与 16 KB BootROM，专为后续在 **S2C Single VU (XCVU440)** 上运行后量子密码（PQC，如 Kyber / Dilithium）打造。
+本目录包含可直接提交给 Vivado 综合的完整 RTL 与 16 KB BootROM，同时内置 **顺序超标量（`MyRvFpgaTop.sv`）** 与 **2-Wide 乱序核（`MyRvFpgaTop_ooo.sv`）** 两套预生成网表，专为后续在 **S2C Single VU (XCVU440)** 上运行后量子密码（PQC）打造。
 
-## 硬件配置（相对 Phase 7 的基建升级）
+## 已绑定物理引脚（`prodigy.xdc`）
 
-| 项目 | Phase 7 基线 | 本版 PQC-SoC v2 |
-|---|---|---|
-| 核心配置 | 2-Wide 顺序 + BHT2 + 1 KB Cache | **2-Wide 顺序 + Tournament BPU + 16 KB 2-Way I$/D$ + StoreBuffer + Prefetch**（一键 `--ooo` 可切乱序核） |
-| 片上内存 | 16 KB 单区 BRAM（改代码需重跑 Vivado） | **16 KB BootROM (`0x0000_0000`) + 512 KB MainRAM (`0x8000_0000`)** |
-| BRAM 推断 | 仅 DCache/BRAM 单写口 | **ICache / DCache / BootROM / MainRAM 全部严格单写口 (`R0+W0` / `R0+RW0`)**，杜绝 Vivado `Synth 8-3391` |
-| 串口 | 单向 `UartTx` | **双向 115200 8N1 `Uart`（16B TX / 64B RX FIFO）+ CRC32 串口下载器** |
-| 性能剖析 | 32 位 `mcycle`（42 秒溢出） | **64 位 `rd_mcycle64()` / `rd_minstret64()` + 全套 PMU + 硬件自检（含 Kyber $q=3329$ 模乘测速）** |
-| I$/D$ 一致性 | 仅 `FENCE` 刷 D-Cache | **`FENCE` 自动刷脏 D-Cache 并清空 I-Cache**，支持串口反复下载新固件直接运行 |
+| 信号 | 引脚 | 手册位置 | 功能 |
+|---|---|---|---|
+| `clk_p` / `clk_n` | `Y47` / `Y48` | CLK6 (Bank45, LVDS) | 100 MHz 差分系统时钟 |
+| `rstn_fpga` | `AM41` | `SW2` (Bank43, LVCMOS18) | 复位按键（按下=低电平） |
+| `uart_tx` | `B10` | `J1.H28` (Bank73, LVCMOS18) | 115200 8N1 串口发送 |
+| `uart_rx` | `A10` | `J1.H29` (Bank73, LVCMOS18) | 115200 8N1 串口接收（Bootloader 下载） |
+| `led_hb` | `BL52` | `LED35` (Bank39, LVCMOS18) | 心跳闪烁灯（~3 Hz，亮闪说明时钟/复位正常） |
+| `led` | `BC54` | `LED36` (Bank40, LVCMOS18) | 自检 / 程序 PASS 常亮灯 |
+| `led_fail` | `BK53` | `LED37` (Bank40, LVCMOS18) | 自检 / 程序 FAIL 报错灯 |
 
-## 1. 在 Vivado 主机上综合与生成 Bitstream
+## 1. Vivado 一键综合（顺序核 & 乱序核）
 
-无需安装 Mill/Chisel 或 RISC-V GCC，直接运行：
+无需安装 Mill/Chisel 或 RISC-V GCC，直接在 Vivado 主机运行：
 
 ```sh
 cd fpga/prodigy
+
+# 路线 1：2-Wide 顺序核（已实板验证 100 MHz WNS=+0.951 ns, 23k LUT, 130 BRAM）
 vivado -mode batch -source build.tcl
+
+# 路线 2：2-Wide 乱序核（OooCore + RV32A + M/S/U + Sv32 MMU，实测 100 MHz WNS 与极限 Fmax）
+vivado -mode batch -source build.tcl -tclargs ooo
 ```
 
-或在 Vivado GUI 中只建工程：
+（若想只建工程在 GUI 里操作，追加 `gui`，例如 `-tclargs gui` 或 `-tclargs ooo gui`。）
+
+运行结束后终端会直接打印 `CORE=... | WNS=... ns | WHS=... ns | Est Fmax=... MHz`，同时把详细报告输出在 `results/<时间戳>-<core>/` 目录下。
+
+## 2. 上板烧录与验收
+
+烧录生成的 `myrv.bit`，按一下 **SW2**：
+- `LED35` 持续闪烁心跳；
+- `LED36` 常亮 PASS，`LED37` 灭；
+- 终端运行验证：
+  ```sh
+  PORT=/dev/ttyUSB0
+  python3 check_uart.py "$PORT" --timeout 5
+  ```
+
+## 3. 2 秒串口下载任意新固件（无需重跑 Vivado！）
+
+以后编译好链接在 `0x8000_0000`（使用 `sw/fpga/fpga_ram512k.ld` + `sw/fpga/fpga_crt0.S`）的任意 C / PQC 程序 `.bin`，直接通过 `A10` 串口下载运行：
 
 ```sh
-vivado -mode batch -source build.tcl -tclargs gui
+python3 uart_load.py /dev/ttyUSB0 path/to/app.bin
 ```
 
-脚本会在 `fpga/prodigy/results/<时间戳>/` 下自动输出 `utilization.rpt`、`timing.rpt`、`clocks.rpt`、`drc.rpt` 和 `myrv.bit`（若 WNS/WHS < 0 会自动报错提醒）。
-
-> **重点验收项**：检查 `utilization.rpt` 确认 `Block RAM Tile` 正常推断（约 130~160 块 RAMB36，绝不能展开成 Flip-Flops），检查 `timing.rpt` 确认 100 MHz 时序收敛（WNS ≥ 0）。
-
-## 2. 上板烧录与验证（兼容现有 5 根物理引脚）
-
-默认 `ProdigyTop.sv` 与 `prodigy.xdc` 完全沿用已验证的 5 根引脚（`CLK6 Y47/Y48`、`SW2 AM41`、`TX B10`、`LED36 BC54`），烧录 `myrv.bit` 后按下再松开 **SW2**：
-
-```sh
-PORT=/dev/ttyUSB0   # 换成板子串口设备
-python3 check_uart.py "$PORT" --timeout 5
-```
-
-正常会看到 BootROM 依次完成 **512 KB MainRAM 扫描测试**、**Kyber `q=3329` 256 点 Montgomery 模乘 + 64 位 PMU 测速**，点亮 **LED36**，并周期性输出 `MyRV PQC-SoC READY`：
-
-```text
-=== MyRV PQC-SoC v2 BootROM ===
-Core: 2-Wide InOrder | RAM=512KB | I$/D$=16KB | SB=1 | PF=1
-[BOOT] Kyber-q3329 256x MontMul OK: sum=... cyc=... inst=... dmiss=...
-[BOOT] Self-test PASS (512KB RAM + Cache + 64b PMU)
-
-MyRV PQC-SoC READY
-```
-
-## 3. 接上 `uart_rx` 后实现“2 秒串口下载新算法”
-
-一旦确认了你串口转接板对应的 RX 引脚（或改接板载 J14 `E33/D31`、PCM P_J6 `AY28/BA27`）：
-
-1. 取消 `prodigy.xdc` 末尾 3 行 `uart_rx` 注释，填入实际引脚号；
-2. 重新综合一次（加上 `rx` 参数）：
-   ```sh
-   vivado -mode batch -source build.tcl -tclargs rx
-   ```
-3. 以后编译好任何链接在 `0x8000_0000`（使用 `sw/fpga/fpga_ram512k.ld` + `sw/fpga/fpga_crt0.S`）的 C / PQC 算法 `.bin`，直接串口秒下：
-   ```sh
-   python3 uart_load.py /dev/ttyUSB0 path/to/app.bin
-   ```
-
-## 4. 顺手测试乱序核 (`OooCore`) 在 VU440 上的极限频率
-
-在装有 Mill 与 RISC-V GCC 的开发机上，只需加一个 `--ooo` 参数即可重新生成乱序核版 `MyRvFpgaTop.sv`：
-
-```sh
-bash fpga/prodigy/regenerate.sh --ooo
-```
-
-然后提交到 Vivado 主机跑一轮 `build.tcl`，看 `timing.rpt` 中的 `WNS` 即可实测 `OooCore` 在 XCVU440 上的最高频率！
+程序跑完会自动安全返回 BootROM，随时可以继续下载下一版程序！

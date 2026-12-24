@@ -51,13 +51,14 @@ class MyRvFpgaTop(
   )
 
   // Pack SoC configuration info into read-only MMIO register 0x1000_0014
-  val ramKb   = (bramWords * 4) / 1024
-  val cacheKb = if (cfg.cache.enabled) cfg.cache.totalBytes / 1024 else 0
+  val ramKb    = (bramWords * 4) / 1024
+  val cacheKb  = if (cfg.cache.enabled) cfg.cache.totalBytes / 1024 else 0
+  val effWidth = if (cfg.enableOoo) 2 else cfg.issueWidth
   val socInfoWord: BigInt =
     BigInt(ramKb & 0xffff) |
       (BigInt(cacheKb & 0xff) << 16) |
       (BigInt(if (cfg.enableOoo) 1 else 0) << 24) |
-      (BigInt(cfg.issueWidth & 0x7) << 25) |
+      (BigInt(effWidth & 0x7) << 25) |
       (BigInt(if (cfg.enableStoreBuffer) 1 else 0) << 28) |
       (BigInt(if (cfg.cache.enablePrefetch) 1 else 0) << 29) |
       (BigInt(if (useBootRom) 1 else 0) << 30)

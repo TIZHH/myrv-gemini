@@ -3,11 +3,11 @@ module ProdigyTop(
   input  wire clk_p,
   input  wire clk_n,
   input  wire rstn_fpga,
-`ifdef USE_UART_RX
   input  wire uart_rx,
-`endif
   output wire uart_tx,
-  output wire led
+  output wire led,
+  output wire led_hb,
+  output wire led_fail
 );
   wire raw_clk, clk;
   IBUFDS #(.DIFF_TERM("FALSE"), .IBUF_LOW_PWR("TRUE"))
@@ -24,29 +24,34 @@ module ProdigyTop(
   end
   wire reset = |hold_count;
 
-`ifdef USE_UART_RX
-  wire uart_rx_in = uart_rx;
-`else
-  // Tie RX idle HIGH when physical RX pin is not yet wired in prodigy.xdc
-  wire uart_rx_in = 1'b1;
-`endif
-
-  wire passed, failed;
+  wire passed, failed, heartbeat;
   MyRvFpgaTop soc (
     .clock          (clk),
     .reset          (reset),
     .io_uartTx      (uart_tx),
-    .io_uartRx      (uart_rx_in),
-    .io_ledHeartbeat(),
+    .io_uartRx      (uart_rx),
+    .io_ledHeartbeat(heartbeat),
     .io_ledPass     (passed),
     .io_ledFail     (failed)
   );
 
-  // Latch LED36 HIGH once BootROM / downloaded app reports PASS; clear on reset or FAIL.
-  reg success = 1'b0;
+  // Latch LED36 (PASS) & LED37 (FAIL) cleanly across UART traffic; LED35 blinks live heartbeat.
+  reg success      = 1'b0;
+  reg fail_latched = 1'b0;
   always @(posedge clk) begin
-    if (reset || failed) success <= 1'b0;
-    else if (passed) success <= 1'b1;
+    if (reset) begin
+      success      <= 1'b0;
+      fail_latched <= 1'b0;
+    end else if (failed) begin
+      success      <= 1'b0;
+      fail_latched <= 1'b1;
+    end else if (passed) begin
+      success      <= 1'b1;
+      fail_latched <= 1'b0;
+    end
   end
-  assign led = success;
+
+  assign led      = success;
+  assign led_hb   = heartbeat;
+  assign led_fail = fail_latched;
 endmodule

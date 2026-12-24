@@ -1,4 +1,5 @@
 obj_board/
+obj_board_ooo/
 results/
 *.jou
 *.log

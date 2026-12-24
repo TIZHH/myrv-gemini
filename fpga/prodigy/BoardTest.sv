@@ -18,13 +18,14 @@ endmodule
 module BoardTest;
   bit clk = 0;
   bit rst_n = 1;
-  wire tx, led;
+  bit rx = 1;
+  wire tx, led, led_hb, led_fail;
 
   always #5 clk = !clk; // 100 MHz
 
-  ProdigyTop dut(clk, !clk, rst_n, tx, led);
+  ProdigyTop dut(clk, !clk, rst_n, rx, tx, led, led_hb, led_fail);
 
-  // Sample the external 1-bit TX pin at nominal 115200 baud (8681 ns/bit), independent of DUT divider.
+  // Sample the external 1-bit TX pin at nominal 115200 baud (8681 ns/bit).
   task automatic expect_substring(input string needle, input int max_bytes);
     byte unsigned data;
     string rxbuf = "";
@@ -58,21 +59,20 @@ module BoardTest;
     expect_substring("MyRV PQC-SoC READY\r\n", 128);
 
     repeat(2000) @(posedge clk);
-    if (!led) $fatal(1, "LED36 off: passReg=%0d failReg=%0d busy=%0d passed=%0d failed=%0d",
-      dut.soc.uart.passReg, dut.soc.uart.failReg, dut.soc.uart.io_busy, dut.passed, dut.failed);
+    if (!led || led_fail) $fatal(1, "LED mismatch: led=%0d led_fail=%0d", led, led_fail);
 
-    // 2. Press & release SW2 reset button -> verify LED clears and clean reboot passes again
+    // 2. Press & release SW2 reset button -> verify LEDs clear and clean reboot passes again
     rst_n = 0;
     repeat(100) @(posedge clk);
-    if (led || !dut.reset) $fatal(1, "SW2 reset failed");
+    if (led || led_fail || !dut.reset) $fatal(1, "SW2 reset failed");
     rst_n = 1;
 
     expect_substring("Self-test PASS (512KB RAM + Cache + 64b PMU)", 512);
     expect_substring("MyRV PQC-SoC READY\r\n", 128);
     repeat(2000) @(posedge clk);
-    if (!led) $fatal(1, "LED36 off after SW2 reboot");
+    if (!led || led_fail) $fatal(1, "LED mismatch after SW2 reboot: led=%0d led_fail=%0d", led, led_fail);
 
-    $display("\nPASS 100 MHz PQC-SoC v2 (512KB RAM, 16KB Cache, 64b PMU, 115200 8N1, SW2 reboot, LED36)");
+    $display("\nPASS 100 MHz PQC-SoC v2 (512KB RAM, 16KB Cache, 64b PMU, 115200 8N1 TX+RX, SW2 reboot, LED35/36/37)");
     $finish;
   end
 

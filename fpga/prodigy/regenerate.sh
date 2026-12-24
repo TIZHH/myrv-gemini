@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Rebuild MyRvFpgaTop.sv and bootrom.mem for Single VU Prodigy (XCVU440 @ 100 MHz).
+# Rebuild bootrom.mem + MyRvFpgaTop.sv (In-Order) and/or MyRvFpgaTop_ooo.sv (Out-of-Order).
 #
 # Usage:
-#   bash fpga/prodigy/regenerate.sh          # Default: 2-Wide InOrder + 16KB I$/D$ + SB + Prefetch + 512KB RAM
-#   bash fpga/prodigy/regenerate.sh --ooo    # Optional: 2-Wide OoO (OooCore) + 16KB I$/D$ + SB + Prefetch + 512KB RAM
+#   bash fpga/prodigy/regenerate.sh            # Rebuild BootROM + BOTH In-Order and OoO SV files
+#   bash fpga/prodigy/regenerate.sh --inorder  # Rebuild BootROM + In-Order only
+#   bash fpga/prodigy/regenerate.sh --ooo      # Rebuild BootROM + OoO only
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-CORE_ARGS=(--width 2 --bp tournament)
-MODE_LABEL="2-Wide InOrder"
-if [[ "${1:-}" == "--ooo" ]]; then
-  CORE_ARGS=(--ooo --bp tournament)
-  MODE_LABEL="2-Wide OoO"
-elif [[ -n "${1:-}" ]]; then
-  echo "Usage: $0 [--ooo]" >&2
-  exit 2
-fi
+DO_INORDER=1
+DO_OOO=1
+case "${1:-}" in
+  "") ;;
+  --inorder) DO_OOO=0 ;;
+  --ooo)     DO_INORDER=0 ;;
+  *) echo "Usage: $0 [--inorder|--ooo]" >&2; exit 2 ;;
+esac
 
 d=fpga/prodigy
 out=$(mktemp -d)
@@ -32,20 +32,30 @@ size_bytes=$(wc -c < "$out/bootrom.bin")
 echo "[regenerate] BootROM binary size: ${size_bytes} bytes (limit 16384)"
 test "$size_bytes" -le 16384
 python3 scripts/bin2hex.py "$out/bootrom.bin" "$out/bootrom.mem"
+cp "$out/bootrom.mem" "$d/bootrom.mem"
 
-echo "[regenerate] Generating MyRvFpgaTop.sv ($MODE_LABEL, 16KB Cache, 512KB RAM, 16KB BootROM, 100MHz/115200)..."
-mill myrv.run --fpga --target-dir "$out" \
-  "${CORE_ARGS[@]}" --cache 16k --sb on --prefetch on \
-  --ram-kb 512 --bootrom-kb 16 --uart-div 868 --init-hex bootrom.mem
+emit_variant() {
+  local label="$1"
+  local dest="$2"
+  shift 2
+  local sub="$out/$label"
+  mkdir -p "$sub"
+  echo "[regenerate] Generating $dest ($label, 16KB Cache, 512KB RAM, 16KB BootROM, 100MHz/115200)..."
+  mill myrv.run --fpga --target-dir "$sub" \
+    "$@" --cache 16k --sb on --prefetch on \
+    --ram-kb 512 --bootrom-kb 16 --uart-div 868 --init-hex bootrom.mem
+  grep -Fq '$readmemh("bootrom.mem"' "$sub/MyRvFpgaTop.sv"
+  if grep -Eq '\bW1_addr\b|\bRW1_addr\b' "$sub/MyRvFpgaTop.sv"; then
+    echo "[regenerate] ERROR: multi-write-port memory detected in $dest!" >&2
+    exit 1
+  fi
+  cp "$sub/MyRvFpgaTop.sv" "$d/$dest"
+  echo "[regenerate] BRAM port audit PASS -> $d/$dest"
+}
 
-grep -Fq '$readmemh("bootrom.mem"' "$out/MyRvFpgaTop.sv"
-
-# Audit: ensure ZERO multi-write-port memories exist (prevents Vivado Synth 8-3391!)
-if grep -Eq '\bW1_addr\b|\bRW1_addr\b' "$out/MyRvFpgaTop.sv"; then
-  echo "[regenerate] ERROR: multi-write-port memory detected in MyRvFpgaTop.sv!" >&2
-  exit 1
+if [[ "$DO_INORDER" -eq 1 ]]; then
+  emit_variant "2-Wide InOrder" "MyRvFpgaTop.sv" --width 2 --bp tournament
 fi
-echo "[regenerate] BRAM port audit PASS (all SRAMs are single-write / true dual-port R0+RW0)"
-
-cp "$out/bootrom.mem" "$out/MyRvFpgaTop.sv" "$d/"
-echo "[regenerate] Updated $d/bootrom.mem and $d/MyRvFpgaTop.sv"
+if [[ "$DO_OOO" -eq 1 ]]; then
+  emit_variant "2-Wide OoO" "MyRvFpgaTop_ooo.sv" --ooo --bp tournament
+fi
