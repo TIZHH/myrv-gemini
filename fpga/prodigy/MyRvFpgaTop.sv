@@ -73007,6 +73007,32 @@ module DCache(
   assign io_missPulse = ~_GEN_2 & _GEN_0 & ~hit;
 endmodule
 
+// VCS coverage exclude_file
+module out_512x32(
+  input  [8:0]  R0_addr,
+  input         R0_en,
+                R0_clk,
+  output [31:0] R0_data,
+  input  [8:0]  W0_addr,
+  input         W0_en,
+                W0_clk,
+  input  [31:0] W0_data
+);
+
+  reg [31:0] Memory[0:511];
+  reg        _R0_en_d0;
+  reg [8:0]  _R0_addr_d0;
+  always @(posedge R0_clk) begin
+    _R0_en_d0 <= R0_en;
+    _R0_addr_d0 <= R0_addr;
+  end // always @(posedge)
+  always @(posedge W0_clk) begin
+    if (W0_en & 1'h1)
+      Memory[W0_addr] <= W0_data;
+  end // always @(posedge)
+  assign R0_data = _R0_en_d0 ? Memory[_R0_addr_d0] : 32'bx;
+endmodule
+
 module KeccakAccel(
   input         clock,
                 reset,
@@ -73020,34 +73046,36 @@ module KeccakAccel(
   output [31:0] io_bus_respRdata
 );
 
-  reg  [63:0] state_0;
-  reg  [63:0] state_1;
-  reg  [63:0] state_2;
-  reg  [63:0] state_3;
-  reg  [63:0] state_4;
-  reg  [63:0] state_5;
-  reg  [63:0] state_6;
-  reg  [63:0] state_7;
-  reg  [63:0] state_8;
-  reg  [63:0] state_9;
-  reg  [63:0] state_10;
-  reg  [63:0] state_11;
-  reg  [63:0] state_12;
-  reg  [63:0] state_13;
-  reg  [63:0] state_14;
-  reg  [63:0] state_15;
-  reg  [63:0] state_16;
-  reg  [63:0] state_17;
-  reg  [63:0] state_18;
-  reg  [63:0] state_19;
-  reg  [63:0] state_20;
-  reg  [63:0] state_21;
-  reg  [63:0] state_22;
-  reg  [63:0] state_23;
-  reg  [63:0] state_24;
-  reg         busy;
-  reg  [4:0]  round;
-  reg  [63:0] casez_tmp;
+  wire [31:0]  _outOdd_ext_R0_data;
+  wire [31:0]  _outEven_ext_R0_data;
+  reg  [63:0]  state_0;
+  reg  [63:0]  state_1;
+  reg  [63:0]  state_2;
+  reg  [63:0]  state_3;
+  reg  [63:0]  state_4;
+  reg  [63:0]  state_5;
+  reg  [63:0]  state_6;
+  reg  [63:0]  state_7;
+  reg  [63:0]  state_8;
+  reg  [63:0]  state_9;
+  reg  [63:0]  state_10;
+  reg  [63:0]  state_11;
+  reg  [63:0]  state_12;
+  reg  [63:0]  state_13;
+  reg  [63:0]  state_14;
+  reg  [63:0]  state_15;
+  reg  [63:0]  state_16;
+  reg  [63:0]  state_17;
+  reg  [63:0]  state_18;
+  reg  [63:0]  state_19;
+  reg  [63:0]  state_20;
+  reg  [63:0]  state_21;
+  reg  [63:0]  state_22;
+  reg  [63:0]  state_23;
+  reg  [63:0]  state_24;
+  reg          busy;
+  reg  [4:0]   round;
+  reg  [63:0]  casez_tmp;
   always_comb begin
     casez (round)
       5'b00000:
@@ -73116,12 +73144,34 @@ module KeccakAccel(
         casez_tmp = 64'h1;
     endcase
   end // always_comb
-  wire        isStateIdx = io_bus_reqAddr[7:2] < 6'h32;
-  wire        isCtrlAddr = ~(io_bus_reqAddr[8]) & io_bus_reqAddr[7:2] == 6'h34;
-  wire        io_bus_reqReady_0 = ~busy | io_bus_reqValid & ~io_bus_reqWrite & isCtrlAddr;
-  reg         respValidReg;
-  reg  [31:0] respDataReg;
-  reg  [63:0] casez_tmp_0;
+  reg          sampActive;
+  reg  [2:0]   sampMode;
+  reg          sampRateMode;
+  reg          sampOutPack16;
+  reg  [4:0]   sampBits;
+  reg  [10:0]  sampTargetN;
+  reg  [31:0]  sampBound;
+  reg  [23:0]  sampMask;
+  reg  [127:0] sampBitBuf;
+  reg  [7:0]   sampBitCnt;
+  reg  [4:0]   sampLaneIdx;
+  reg  [10:0]  sampOutCnt;
+  wire         isSampOutZone = io_bus_reqAddr[15:12] == 4'h1;
+  wire         isLegacyZone = io_bus_reqAddr[15:9] == 7'h0;
+  wire         isStateIdx = isLegacyZone & io_bus_reqAddr[7:2] < 6'h32;
+  wire         isCtrlAddr =
+    isLegacyZone & ~(io_bus_reqAddr[8]) & io_bus_reqAddr[7:2] == 6'h34;
+  wire         anyBusy = busy | sampActive;
+  wire         io_bus_reqReady_0 =
+    ~anyBusy | io_bus_reqValid & ~io_bus_reqWrite & isCtrlAddr;
+  wire         cpuFire = io_bus_reqValid & io_bus_reqReady_0;
+  wire         cpuReadSamp = cpuFire & ~io_bus_reqWrite & isSampOutZone;
+  reg          respValidReg;
+  reg  [31:0]  respDataReg;
+  reg          respFromSampOut;
+  reg          respSampPack16;
+  reg          respSampOddSel;
+  reg  [63:0]  casez_tmp_0;
   always_comb begin
     casez (isStateIdx ? io_bus_reqAddr[7:3] : 5'h0)
       5'b00000:
@@ -73190,96 +73240,246 @@ module KeccakAccel(
         casez_tmp_0 = state_0;
     endcase
   end // always_comb
-  wire        _GEN = isStateIdx & ~busy;
-  wire [63:0] c_0 = state_0 ^ state_5 ^ state_10 ^ state_15 ^ state_20;
-  wire [63:0] c_1 = state_1 ^ state_6 ^ state_11 ^ state_16 ^ state_21;
-  wire [63:0] c_2 = state_2 ^ state_7 ^ state_12 ^ state_17 ^ state_22;
-  wire [63:0] c_3 = state_3 ^ state_8 ^ state_13 ^ state_18 ^ state_23;
-  wire [63:0] c_4 = state_4 ^ state_9 ^ state_14 ^ state_19 ^ state_24;
-  wire [63:0] d_0 = c_4 ^ {c_1[62:0], c_1[63]};
-  wire [63:0] d_1 = c_0 ^ {c_2[62:0], c_2[63]};
-  wire [63:0] d_2 = c_1 ^ {c_3[62:0], c_3[63]};
-  wire [63:0] d_3 = c_2 ^ {c_4[62:0], c_4[63]};
-  wire [63:0] d_4 = c_3 ^ {c_0[62:0], c_0[63]};
-  wire [63:0] t = state_0 ^ d_0;
-  wire [63:0] t_1 = state_1 ^ d_1;
-  wire [63:0] rot = {t_1[62:0], t_1[63]};
-  wire [63:0] t_2 = state_2 ^ d_2;
-  wire [63:0] rot_1 = {t_2[1:0], t_2[63:2]};
-  wire [63:0] t_3 = state_3 ^ d_3;
-  wire [63:0] rot_2 = {t_3[35:0], t_3[63:36]};
-  wire [63:0] t_4 = state_4 ^ d_4;
-  wire [63:0] rot_3 = {t_4[36:0], t_4[63:37]};
-  wire [63:0] t_5 = state_5 ^ d_0;
-  wire [63:0] rot_4 = {t_5[27:0], t_5[63:28]};
-  wire [63:0] t_6 = state_6 ^ d_1;
-  wire [63:0] rot_5 = {t_6[19:0], t_6[63:20]};
-  wire [63:0] t_7 = state_7 ^ d_2;
-  wire [63:0] rot_6 = {t_7[57:0], t_7[63:58]};
-  wire [63:0] t_8 = state_8 ^ d_3;
-  wire [63:0] rot_7 = {t_8[8:0], t_8[63:9]};
-  wire [63:0] t_9 = state_9 ^ d_4;
-  wire [63:0] rot_8 = {t_9[43:0], t_9[63:44]};
-  wire [63:0] t_10 = state_10 ^ d_0;
-  wire [63:0] rot_9 = {t_10[60:0], t_10[63:61]};
-  wire [63:0] t_11 = state_11 ^ d_1;
-  wire [63:0] rot_10 = {t_11[53:0], t_11[63:54]};
-  wire [63:0] t_12 = state_12 ^ d_2;
-  wire [63:0] rot_11 = {t_12[20:0], t_12[63:21]};
-  wire [63:0] t_13 = state_13 ^ d_3;
-  wire [63:0] rot_12 = {t_13[38:0], t_13[63:39]};
-  wire [63:0] t_14 = state_14 ^ d_4;
-  wire [63:0] rot_13 = {t_14[24:0], t_14[63:25]};
-  wire [63:0] t_15 = state_15 ^ d_0;
-  wire [63:0] rot_14 = {t_15[22:0], t_15[63:23]};
-  wire [63:0] t_16 = state_16 ^ d_1;
-  wire [63:0] rot_15 = {t_16[18:0], t_16[63:19]};
-  wire [63:0] t_17 = state_17 ^ d_2;
-  wire [63:0] rot_16 = {t_17[48:0], t_17[63:49]};
-  wire [63:0] t_18 = state_18 ^ d_3;
-  wire [63:0] rot_17 = {t_18[42:0], t_18[63:43]};
-  wire [63:0] t_19 = state_19 ^ d_4;
-  wire [63:0] rot_18 = {t_19[55:0], t_19[63:56]};
-  wire [63:0] t_20 = state_20 ^ d_0;
-  wire [63:0] rot_19 = {t_20[45:0], t_20[63:46]};
-  wire [63:0] t_21 = state_21 ^ d_1;
-  wire [63:0] rot_20 = {t_21[61:0], t_21[63:62]};
-  wire [63:0] t_22 = state_22 ^ d_2;
-  wire [63:0] rot_21 = {t_22[2:0], t_22[63:3]};
-  wire [63:0] t_23 = state_23 ^ d_3;
-  wire [63:0] rot_22 = {t_23[7:0], t_23[63:8]};
-  wire [63:0] t_24 = state_24 ^ d_4;
-  wire [63:0] rot_23 = {t_24[49:0], t_24[63:50]};
-  wire [63:0] nextState_0 = t ^ ~rot_5 & rot_11 ^ casez_tmp;
-  wire [63:0] chi_1 = rot_5 ^ ~rot_11 & rot_17;
-  wire [63:0] chi_2 = rot_11 ^ ~rot_17 & rot_23;
-  wire [63:0] chi_3 = rot_17 ^ ~rot_23 & t;
-  wire [63:0] chi_4 = rot_23 ^ ~t & rot_5;
-  wire [63:0] chi_5 = rot_2 ^ ~rot_8 & rot_9;
-  wire [63:0] chi_6 = rot_8 ^ ~rot_9 & rot_15;
-  wire [63:0] chi_7 = rot_9 ^ ~rot_15 & rot_21;
-  wire [63:0] chi_8 = rot_15 ^ ~rot_21 & rot_2;
-  wire [63:0] chi_9 = rot_21 ^ ~rot_2 & rot_8;
-  wire [63:0] chi_10 = rot ^ ~rot_6 & rot_12;
-  wire [63:0] chi_11 = rot_6 ^ ~rot_12 & rot_18;
-  wire [63:0] chi_12 = rot_12 ^ ~rot_18 & rot_19;
-  wire [63:0] chi_13 = rot_18 ^ ~rot_19 & rot;
-  wire [63:0] chi_14 = rot_19 ^ ~rot & rot_6;
-  wire [63:0] chi_15 = rot_3 ^ ~rot_4 & rot_10;
-  wire [63:0] chi_16 = rot_4 ^ ~rot_10 & rot_16;
-  wire [63:0] chi_17 = rot_10 ^ ~rot_16 & rot_22;
-  wire [63:0] chi_18 = rot_16 ^ ~rot_22 & rot_3;
-  wire [63:0] chi_19 = rot_22 ^ ~rot_3 & rot_4;
-  wire [63:0] chi_20 = rot_1 ^ ~rot_7 & rot_13;
-  wire [63:0] chi_21 = rot_7 ^ ~rot_13 & rot_14;
-  wire [63:0] chi_22 = rot_13 ^ ~rot_14 & rot_20;
-  wire [63:0] chi_23 = rot_14 ^ ~rot_20 & rot_1;
-  wire [63:0] chi_24 = rot_20 ^ ~rot_1 & rot_7;
-  wire [31:0] curWord = io_bus_reqAddr[2] ? casez_tmp_0[63:32] : casez_tmp_0[31:0];
-  wire        _GEN_0 = round == 5'h17;
-  wire        _GEN_1 = ~(busy & _GEN_0) & busy;
-  wire        _GEN_2 = io_bus_reqValid & io_bus_reqReady_0;
-  wire [31:0] updatedWord =
+  reg  [4:0]   casez_tmp_1;
+  always_comb begin
+    casez (sampMode)
+      3'b000:
+        casez_tmp_1 = sampBits;
+      3'b001:
+        casez_tmp_1 = 5'h4;
+      3'b010:
+        casez_tmp_1 = 5'h6;
+      3'b011:
+        casez_tmp_1 = 5'h4;
+      3'b100:
+        casez_tmp_1 = 5'h4;
+      3'b101:
+        casez_tmp_1 = sampBits;
+      3'b110:
+        casez_tmp_1 = sampBits;
+      default:
+        casez_tmp_1 = sampBits;
+    endcase
+  end // always_comb
+  wire         _GEN = sampActive & ~busy;
+  wire         _GEN_0 = sampOutCnt >= sampTargetN;
+  wire         _GEN_1 = sampBitCnt < 8'h40 & sampLaneIdx < {2'h2, ~sampRateMode, 2'h1};
+  reg  [63:0]  casez_tmp_2;
+  always_comb begin
+    casez (sampLaneIdx)
+      5'b00000:
+        casez_tmp_2 = state_0;
+      5'b00001:
+        casez_tmp_2 = state_1;
+      5'b00010:
+        casez_tmp_2 = state_2;
+      5'b00011:
+        casez_tmp_2 = state_3;
+      5'b00100:
+        casez_tmp_2 = state_4;
+      5'b00101:
+        casez_tmp_2 = state_5;
+      5'b00110:
+        casez_tmp_2 = state_6;
+      5'b00111:
+        casez_tmp_2 = state_7;
+      5'b01000:
+        casez_tmp_2 = state_8;
+      5'b01001:
+        casez_tmp_2 = state_9;
+      5'b01010:
+        casez_tmp_2 = state_10;
+      5'b01011:
+        casez_tmp_2 = state_11;
+      5'b01100:
+        casez_tmp_2 = state_12;
+      5'b01101:
+        casez_tmp_2 = state_13;
+      5'b01110:
+        casez_tmp_2 = state_14;
+      5'b01111:
+        casez_tmp_2 = state_15;
+      5'b10000:
+        casez_tmp_2 = state_16;
+      5'b10001:
+        casez_tmp_2 = state_17;
+      5'b10010:
+        casez_tmp_2 = state_18;
+      5'b10011:
+        casez_tmp_2 = state_19;
+      5'b10100:
+        casez_tmp_2 = state_20;
+      5'b10101:
+        casez_tmp_2 = state_21;
+      5'b10110:
+        casez_tmp_2 = state_22;
+      5'b10111:
+        casez_tmp_2 = state_23;
+      5'b11000:
+        casez_tmp_2 = state_24;
+      5'b11001:
+        casez_tmp_2 = state_0;
+      5'b11010:
+        casez_tmp_2 = state_0;
+      5'b11011:
+        casez_tmp_2 = state_0;
+      5'b11100:
+        casez_tmp_2 = state_0;
+      5'b11101:
+        casez_tmp_2 = state_0;
+      5'b11110:
+        casez_tmp_2 = state_0;
+      default:
+        casez_tmp_2 = state_0;
+    endcase
+  end // always_comb
+  wire [7:0]   _GEN_2 = {3'h0, casez_tmp_1};
+  wire         _GEN_3 = sampBitCnt >= _GEN_2;
+  wire [31:0]  _GEN_4 = {8'h0, sampBitBuf[23:0] & sampMask};
+  wire         accept =
+    sampMode == 3'h0
+      ? _GEN_4 < sampBound
+      : sampMode == 3'h1 | sampMode == 3'h2
+        | (sampMode == 3'h3
+             ? sampBitBuf[3:0] != 4'hF
+             : sampMode == 3'h4 ? sampBitBuf[3:0] < 4'h9 : sampMode == 3'h5);
+  reg  [31:0]  casez_tmp_3;
+  always_comb begin
+    casez (sampMode)
+      3'b000:
+        casez_tmp_3 = _GEN_4;
+      3'b001:
+        casez_tmp_3 =
+          {30'h0, {1'h0, sampBitBuf[0]} + {1'h0, sampBitBuf[1]}}
+          - {30'h0, {1'h0, sampBitBuf[2]} + {1'h0, sampBitBuf[3]}};
+      3'b010:
+        casez_tmp_3 =
+          {29'h0,
+           {1'h0, {1'h0, sampBitBuf[0]} + {1'h0, sampBitBuf[1]}} + {2'h0, sampBitBuf[2]}}
+          - {29'h0,
+             {1'h0, {1'h0, sampBitBuf[3]} + {1'h0, sampBitBuf[4]}}
+               + {2'h0, sampBitBuf[5]}};
+      3'b011:
+        casez_tmp_3 =
+          32'h2
+          - {28'h0,
+             sampBitBuf[3:0] > 4'h9
+               ? sampBitBuf[3:0] + 4'h6
+               : sampBitBuf[3:0] > 4'h4 ? sampBitBuf[3:0] - 4'h5 : sampBitBuf[3:0]};
+      3'b100:
+        casez_tmp_3 = 32'h4 - {28'h0, sampBitBuf[3:0]};
+      3'b101:
+        casez_tmp_3 = sampBound - {8'h0, sampBitBuf[23:0] & sampMask};
+      3'b110:
+        casez_tmp_3 = 32'h0;
+      default:
+        casez_tmp_3 = 32'h0;
+    endcase
+  end // always_comb
+  wire         _GEN_5 = _GEN_3 & accept;
+  wire         _GEN_6 = _GEN_0 | _GEN_1;
+  wire         _GEN_7 = ~_GEN | _GEN_6 | ~(_GEN_3 & accept & ~(sampOutCnt[0]));
+  wire         _GEN_8 = ~_GEN | _GEN_6 | ~(_GEN_5 & sampOutCnt[0]);
+  wire [190:0] _shifted_T_2 = {127'h0, casez_tmp_2} << sampBitCnt[5:0];
+  wire [63:0]  c_0 = state_0 ^ state_5 ^ state_10 ^ state_15 ^ state_20;
+  wire [63:0]  c_1 = state_1 ^ state_6 ^ state_11 ^ state_16 ^ state_21;
+  wire [63:0]  c_2 = state_2 ^ state_7 ^ state_12 ^ state_17 ^ state_22;
+  wire [63:0]  c_3 = state_3 ^ state_8 ^ state_13 ^ state_18 ^ state_23;
+  wire [63:0]  c_4 = state_4 ^ state_9 ^ state_14 ^ state_19 ^ state_24;
+  wire [63:0]  d_0 = c_4 ^ {c_1[62:0], c_1[63]};
+  wire [63:0]  d_1 = c_0 ^ {c_2[62:0], c_2[63]};
+  wire [63:0]  d_2 = c_1 ^ {c_3[62:0], c_3[63]};
+  wire [63:0]  d_3 = c_2 ^ {c_4[62:0], c_4[63]};
+  wire [63:0]  d_4 = c_3 ^ {c_0[62:0], c_0[63]};
+  wire [63:0]  t = state_0 ^ d_0;
+  wire [63:0]  t_1 = state_1 ^ d_1;
+  wire [63:0]  rot = {t_1[62:0], t_1[63]};
+  wire [63:0]  t_2 = state_2 ^ d_2;
+  wire [63:0]  rot_1 = {t_2[1:0], t_2[63:2]};
+  wire [63:0]  t_3 = state_3 ^ d_3;
+  wire [63:0]  rot_2 = {t_3[35:0], t_3[63:36]};
+  wire [63:0]  t_4 = state_4 ^ d_4;
+  wire [63:0]  rot_3 = {t_4[36:0], t_4[63:37]};
+  wire [63:0]  t_5 = state_5 ^ d_0;
+  wire [63:0]  rot_4 = {t_5[27:0], t_5[63:28]};
+  wire [63:0]  t_6 = state_6 ^ d_1;
+  wire [63:0]  rot_5 = {t_6[19:0], t_6[63:20]};
+  wire [63:0]  t_7 = state_7 ^ d_2;
+  wire [63:0]  rot_6 = {t_7[57:0], t_7[63:58]};
+  wire [63:0]  t_8 = state_8 ^ d_3;
+  wire [63:0]  rot_7 = {t_8[8:0], t_8[63:9]};
+  wire [63:0]  t_9 = state_9 ^ d_4;
+  wire [63:0]  rot_8 = {t_9[43:0], t_9[63:44]};
+  wire [63:0]  t_10 = state_10 ^ d_0;
+  wire [63:0]  rot_9 = {t_10[60:0], t_10[63:61]};
+  wire [63:0]  t_11 = state_11 ^ d_1;
+  wire [63:0]  rot_10 = {t_11[53:0], t_11[63:54]};
+  wire [63:0]  t_12 = state_12 ^ d_2;
+  wire [63:0]  rot_11 = {t_12[20:0], t_12[63:21]};
+  wire [63:0]  t_13 = state_13 ^ d_3;
+  wire [63:0]  rot_12 = {t_13[38:0], t_13[63:39]};
+  wire [63:0]  t_14 = state_14 ^ d_4;
+  wire [63:0]  rot_13 = {t_14[24:0], t_14[63:25]};
+  wire [63:0]  t_15 = state_15 ^ d_0;
+  wire [63:0]  rot_14 = {t_15[22:0], t_15[63:23]};
+  wire [63:0]  t_16 = state_16 ^ d_1;
+  wire [63:0]  rot_15 = {t_16[18:0], t_16[63:19]};
+  wire [63:0]  t_17 = state_17 ^ d_2;
+  wire [63:0]  rot_16 = {t_17[48:0], t_17[63:49]};
+  wire [63:0]  t_18 = state_18 ^ d_3;
+  wire [63:0]  rot_17 = {t_18[42:0], t_18[63:43]};
+  wire [63:0]  t_19 = state_19 ^ d_4;
+  wire [63:0]  rot_18 = {t_19[55:0], t_19[63:56]};
+  wire [63:0]  t_20 = state_20 ^ d_0;
+  wire [63:0]  rot_19 = {t_20[45:0], t_20[63:46]};
+  wire [63:0]  t_21 = state_21 ^ d_1;
+  wire [63:0]  rot_20 = {t_21[61:0], t_21[63:62]};
+  wire [63:0]  t_22 = state_22 ^ d_2;
+  wire [63:0]  rot_21 = {t_22[2:0], t_22[63:3]};
+  wire [63:0]  t_23 = state_23 ^ d_3;
+  wire [63:0]  rot_22 = {t_23[7:0], t_23[63:8]};
+  wire [63:0]  t_24 = state_24 ^ d_4;
+  wire [63:0]  rot_23 = {t_24[49:0], t_24[63:50]};
+  wire [63:0]  nextState_0 = t ^ ~rot_5 & rot_11 ^ casez_tmp;
+  wire [63:0]  chi_1 = rot_5 ^ ~rot_11 & rot_17;
+  wire [63:0]  chi_2 = rot_11 ^ ~rot_17 & rot_23;
+  wire [63:0]  chi_3 = rot_17 ^ ~rot_23 & t;
+  wire [63:0]  chi_4 = rot_23 ^ ~t & rot_5;
+  wire [63:0]  chi_5 = rot_2 ^ ~rot_8 & rot_9;
+  wire [63:0]  chi_6 = rot_8 ^ ~rot_9 & rot_15;
+  wire [63:0]  chi_7 = rot_9 ^ ~rot_15 & rot_21;
+  wire [63:0]  chi_8 = rot_15 ^ ~rot_21 & rot_2;
+  wire [63:0]  chi_9 = rot_21 ^ ~rot_2 & rot_8;
+  wire [63:0]  chi_10 = rot ^ ~rot_6 & rot_12;
+  wire [63:0]  chi_11 = rot_6 ^ ~rot_12 & rot_18;
+  wire [63:0]  chi_12 = rot_12 ^ ~rot_18 & rot_19;
+  wire [63:0]  chi_13 = rot_18 ^ ~rot_19 & rot;
+  wire [63:0]  chi_14 = rot_19 ^ ~rot & rot_6;
+  wire [63:0]  chi_15 = rot_3 ^ ~rot_4 & rot_10;
+  wire [63:0]  chi_16 = rot_4 ^ ~rot_10 & rot_16;
+  wire [63:0]  chi_17 = rot_10 ^ ~rot_16 & rot_22;
+  wire [63:0]  chi_18 = rot_16 ^ ~rot_22 & rot_3;
+  wire [63:0]  chi_19 = rot_22 ^ ~rot_3 & rot_4;
+  wire [63:0]  chi_20 = rot_1 ^ ~rot_7 & rot_13;
+  wire [63:0]  chi_21 = rot_7 ^ ~rot_13 & rot_14;
+  wire [63:0]  chi_22 = rot_13 ^ ~rot_14 & rot_20;
+  wire [63:0]  chi_23 = rot_14 ^ ~rot_20 & rot_1;
+  wire [63:0]  chi_24 = rot_20 ^ ~rot_1 & rot_7;
+  wire         isSampRegZone = io_bus_reqAddr[15:8] == 8'h2;
+  wire [31:0]  curWord = io_bus_reqAddr[2] ? casez_tmp_0[63:32] : casez_tmp_0[31:0];
+  wire         _GEN_9 = round == 5'h17;
+  wire [4:0]   _round_T = round + 5'h1;
+  wire         _GEN_10 =
+    (~_GEN | ~_GEN_0 & (_GEN_1 | ~(_GEN_3 & accept & sampOutCnt == sampTargetN - 11'h1)))
+    & sampActive;
+  wire         _GEN_11 = _GEN_0 | _GEN_1 | _GEN_3;
+  wire         _GEN_12 = _GEN & ~_GEN_11 | ~(busy & _GEN_9) & busy;
+  wire         _GEN_13 = ~_GEN | _GEN_11;
+  wire         _GEN_14 = isSampRegZone & ~(|(io_bus_reqAddr[5:2]));
+  wire         _GEN_15 = ~io_bus_reqWrite | isCtrlAddr | isStateIdx;
+  wire         _GEN_16 = ~cpuFire | _GEN_15 | ~_GEN_14;
+  wire         _GEN_17 = io_bus_reqAddr[5:2] == 4'h1;
+  wire [31:0]  updatedWord =
     io_bus_reqAddr[8]
       ? curWord
         ^ {io_bus_reqWmask[3] ? io_bus_reqWdata[31:24] : 8'h0,
@@ -73290,8 +73490,9 @@ module KeccakAccel(
          io_bus_reqWmask[2] ? io_bus_reqWdata[23:16] : curWord[23:16],
          io_bus_reqWmask[1] ? io_bus_reqWdata[15:8] : curWord[15:8],
          io_bus_reqWmask[0] ? io_bus_reqWdata[7:0] : curWord[7:0]};
-  wire [63:0] _updatedLane_T_1 = {updatedWord, casez_tmp_0[31:0]};
-  wire [63:0] _updatedLane_T_3 = {casez_tmp_0[63:32], updatedWord};
+  wire [63:0]  _updatedLane_T_1 = {updatedWord, casez_tmp_0[31:0]};
+  wire [63:0]  _updatedLane_T_3 = {casez_tmp_0[63:32], updatedWord};
+  wire         _GEN_18 = ~isStateIdx & _GEN_14;
   always @(posedge clock) begin
     if (reset) begin
       state_0 <= 64'h0;
@@ -73321,11 +73522,26 @@ module KeccakAccel(
       state_24 <= 64'h0;
       busy <= 1'h0;
       round <= 5'h0;
+      sampActive <= 1'h0;
+      sampMode <= 3'h0;
+      sampRateMode <= 1'h0;
+      sampOutPack16 <= 1'h0;
+      sampBits <= 5'hC;
+      sampTargetN <= 11'h100;
+      sampBound <= 32'hD01;
+      sampMask <= 24'hFFF;
+      sampBitBuf <= 128'h0;
+      sampBitCnt <= 8'h0;
+      sampLaneIdx <= 5'h0;
+      sampOutCnt <= 11'h0;
       respValidReg <= 1'h0;
       respDataReg <= 32'h0;
+      respFromSampOut <= 1'h0;
+      respSampPack16 <= 1'h0;
+      respSampOddSel <= 1'h0;
     end
     else begin
-      if (_GEN_2 & io_bus_reqWrite) begin
+      if (cpuFire & io_bus_reqWrite) begin
         if (isCtrlAddr) begin
           if (io_bus_reqWdata[1]) begin
             state_0 <= 64'h0;
@@ -73381,9 +73597,19 @@ module KeccakAccel(
             state_23 <= chi_23;
             state_24 <= chi_24;
           end
+          busy <= ~(io_bus_reqWdata[1]) & (io_bus_reqWdata[0] | _GEN_12);
+          if (io_bus_reqWdata[1] | io_bus_reqWdata[0] | ~_GEN_13)
+            round <= 5'h0;
+          else if (busy) begin
+            if (_GEN_9)
+              round <= 5'h0;
+            else
+              round <= _round_T;
+          end
+          sampActive <= ~(io_bus_reqWdata[1]) & _GEN_10;
         end
         else begin
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h0) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h0) begin
             if (io_bus_reqAddr[2])
               state_0 <= _updatedLane_T_1;
             else
@@ -73391,7 +73617,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_0 <= nextState_0;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h1) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h1) begin
             if (io_bus_reqAddr[2])
               state_1 <= _updatedLane_T_1;
             else
@@ -73399,7 +73625,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_1 <= chi_1;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h2) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h2) begin
             if (io_bus_reqAddr[2])
               state_2 <= _updatedLane_T_1;
             else
@@ -73407,7 +73633,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_2 <= chi_2;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h3) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h3) begin
             if (io_bus_reqAddr[2])
               state_3 <= _updatedLane_T_1;
             else
@@ -73415,7 +73641,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_3 <= chi_3;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h4) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h4) begin
             if (io_bus_reqAddr[2])
               state_4 <= _updatedLane_T_1;
             else
@@ -73423,7 +73649,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_4 <= chi_4;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h5) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h5) begin
             if (io_bus_reqAddr[2])
               state_5 <= _updatedLane_T_1;
             else
@@ -73431,7 +73657,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_5 <= chi_5;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h6) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h6) begin
             if (io_bus_reqAddr[2])
               state_6 <= _updatedLane_T_1;
             else
@@ -73439,7 +73665,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_6 <= chi_6;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h7) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h7) begin
             if (io_bus_reqAddr[2])
               state_7 <= _updatedLane_T_1;
             else
@@ -73447,7 +73673,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_7 <= chi_7;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h8) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h8) begin
             if (io_bus_reqAddr[2])
               state_8 <= _updatedLane_T_1;
             else
@@ -73455,7 +73681,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_8 <= chi_8;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h9) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h9) begin
             if (io_bus_reqAddr[2])
               state_9 <= _updatedLane_T_1;
             else
@@ -73463,7 +73689,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_9 <= chi_9;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hA) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hA) begin
             if (io_bus_reqAddr[2])
               state_10 <= _updatedLane_T_1;
             else
@@ -73471,7 +73697,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_10 <= chi_10;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hB) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hB) begin
             if (io_bus_reqAddr[2])
               state_11 <= _updatedLane_T_1;
             else
@@ -73479,7 +73705,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_11 <= chi_11;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hC) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hC) begin
             if (io_bus_reqAddr[2])
               state_12 <= _updatedLane_T_1;
             else
@@ -73487,7 +73713,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_12 <= chi_12;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hD) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hD) begin
             if (io_bus_reqAddr[2])
               state_13 <= _updatedLane_T_1;
             else
@@ -73495,7 +73721,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_13 <= chi_13;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hE) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hE) begin
             if (io_bus_reqAddr[2])
               state_14 <= _updatedLane_T_1;
             else
@@ -73503,7 +73729,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_14 <= chi_14;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'hF) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'hF) begin
             if (io_bus_reqAddr[2])
               state_15 <= _updatedLane_T_1;
             else
@@ -73511,7 +73737,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_15 <= chi_15;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h10) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h10) begin
             if (io_bus_reqAddr[2])
               state_16 <= _updatedLane_T_1;
             else
@@ -73519,7 +73745,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_16 <= chi_16;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h11) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h11) begin
             if (io_bus_reqAddr[2])
               state_17 <= _updatedLane_T_1;
             else
@@ -73527,7 +73753,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_17 <= chi_17;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h12) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h12) begin
             if (io_bus_reqAddr[2])
               state_18 <= _updatedLane_T_1;
             else
@@ -73535,7 +73761,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_18 <= chi_18;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h13) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h13) begin
             if (io_bus_reqAddr[2])
               state_19 <= _updatedLane_T_1;
             else
@@ -73543,7 +73769,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_19 <= chi_19;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h14) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h14) begin
             if (io_bus_reqAddr[2])
               state_20 <= _updatedLane_T_1;
             else
@@ -73551,7 +73777,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_20 <= chi_20;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h15) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h15) begin
             if (io_bus_reqAddr[2])
               state_21 <= _updatedLane_T_1;
             else
@@ -73559,7 +73785,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_21 <= chi_21;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h16) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h16) begin
             if (io_bus_reqAddr[2])
               state_22 <= _updatedLane_T_1;
             else
@@ -73567,7 +73793,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_22 <= chi_22;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h17) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h17) begin
             if (io_bus_reqAddr[2])
               state_23 <= _updatedLane_T_1;
             else
@@ -73575,7 +73801,7 @@ module KeccakAccel(
           end
           else if (busy)
             state_23 <= chi_23;
-          if (_GEN & io_bus_reqAddr[7:3] == 5'h18) begin
+          if (isStateIdx & io_bus_reqAddr[7:3] == 5'h18) begin
             if (io_bus_reqAddr[2])
               state_24 <= _updatedLane_T_1;
             else
@@ -73583,59 +73809,175 @@ module KeccakAccel(
           end
           else if (busy)
             state_24 <= chi_24;
+          busy <= _GEN_18 | _GEN_12;
+          if (isStateIdx) begin
+            if (_GEN_13) begin
+              if (busy) begin
+                if (_GEN_9)
+                  round <= 5'h0;
+                else
+                  round <= _round_T;
+              end
+            end
+            else
+              round <= 5'h0;
+          end
+          else if (_GEN_14 | ~_GEN_13)
+            round <= 5'h0;
+          else if (busy) begin
+            if (_GEN_9)
+              round <= 5'h0;
+            else
+              round <= _round_T;
+          end
+          sampActive <= _GEN_18 | _GEN_10;
         end
       end
-      else if (busy) begin
-        state_0 <= nextState_0;
-        state_1 <= chi_1;
-        state_2 <= chi_2;
-        state_3 <= chi_3;
-        state_4 <= chi_4;
-        state_5 <= chi_5;
-        state_6 <= chi_6;
-        state_7 <= chi_7;
-        state_8 <= chi_8;
-        state_9 <= chi_9;
-        state_10 <= chi_10;
-        state_11 <= chi_11;
-        state_12 <= chi_12;
-        state_13 <= chi_13;
-        state_14 <= chi_14;
-        state_15 <= chi_15;
-        state_16 <= chi_16;
-        state_17 <= chi_17;
-        state_18 <= chi_18;
-        state_19 <= chi_19;
-        state_20 <= chi_20;
-        state_21 <= chi_21;
-        state_22 <= chi_22;
-        state_23 <= chi_23;
-        state_24 <= chi_24;
-      end
-      if (_GEN_2 & io_bus_reqWrite & isCtrlAddr)
-        busy <= ~(io_bus_reqWdata[1]) & (io_bus_reqWdata[0] | _GEN_1);
-      else
-        busy <= _GEN_1;
-      if (_GEN_2 & io_bus_reqWrite & isCtrlAddr
-          & (io_bus_reqWdata[1] | io_bus_reqWdata[0]))
-        round <= 5'h0;
-      else if (busy) begin
-        if (_GEN_0)
-          round <= 5'h0;
+      else begin
+        if (busy) begin
+          state_0 <= nextState_0;
+          state_1 <= chi_1;
+          state_2 <= chi_2;
+          state_3 <= chi_3;
+          state_4 <= chi_4;
+          state_5 <= chi_5;
+          state_6 <= chi_6;
+          state_7 <= chi_7;
+          state_8 <= chi_8;
+          state_9 <= chi_9;
+          state_10 <= chi_10;
+          state_11 <= chi_11;
+          state_12 <= chi_12;
+          state_13 <= chi_13;
+          state_14 <= chi_14;
+          state_15 <= chi_15;
+          state_16 <= chi_16;
+          state_17 <= chi_17;
+          state_18 <= chi_18;
+          state_19 <= chi_19;
+          state_20 <= chi_20;
+          state_21 <= chi_21;
+          state_22 <= chi_22;
+          state_23 <= chi_23;
+          state_24 <= chi_24;
+        end
+        busy <= _GEN_12;
+        if (_GEN_13) begin
+          if (busy) begin
+            if (_GEN_9)
+              round <= 5'h0;
+            else
+              round <= _round_T;
+          end
+        end
         else
-          round <= round + 5'h1;
+          round <= 5'h0;
+        sampActive <= _GEN_10;
       end
-      respValidReg <= _GEN_2;
-      if (_GEN_2)
-        respDataReg <=
-          io_bus_reqWrite
-            ? 32'h0
-            : isCtrlAddr ? {31'h0, busy} : isStateIdx ? curWord : 32'h0;
+      if (_GEN_16) begin
+      end
+      else begin
+        sampMode <= io_bus_reqWdata[2:0];
+        sampRateMode <= io_bus_reqWdata[3];
+        sampOutPack16 <= io_bus_reqWdata[4];
+        sampBits <= io_bus_reqWdata[12:8];
+        sampTargetN <= io_bus_reqWdata[26:16];
+      end
+      if (~cpuFire | _GEN_15
+          | ~(isSampRegZone & (|(io_bus_reqAddr[5:2])) & _GEN_17)) begin
+      end
+      else
+        sampBound <= io_bus_reqWdata;
+      if (~cpuFire | _GEN_15 | ~isSampRegZone | ~(|(io_bus_reqAddr[5:2])) | _GEN_17
+          | io_bus_reqAddr[5:2] != 4'h2) begin
+      end
+      else
+        sampMask <= io_bus_reqWdata[23:0];
+      if (_GEN_16) begin
+        if (~_GEN | _GEN_0) begin
+        end
+        else if (_GEN_1) begin
+          sampBitBuf <= sampBitBuf | _shifted_T_2[127:0];
+          sampBitCnt <= sampBitCnt + 8'h40;
+          sampLaneIdx <= sampLaneIdx + 5'h1;
+        end
+        else begin
+          if (_GEN_3) begin
+            sampBitBuf <= sampBitBuf >> casez_tmp_1;
+            sampBitCnt <= sampBitCnt - _GEN_2;
+          end
+          if (~_GEN_3)
+            sampLaneIdx <= 5'h0;
+        end
+        if (~_GEN | _GEN_6 | ~_GEN_5) begin
+        end
+        else
+          sampOutCnt <= sampOutCnt + 11'h1;
+      end
+      else begin
+        sampBitBuf <= 128'h0;
+        sampBitCnt <= 8'h0;
+        sampLaneIdx <= 5'h0;
+        sampOutCnt <= 11'h0;
+      end
+      respValidReg <= cpuFire;
+      if (cpuFire) begin
+        if (io_bus_reqWrite)
+          respDataReg <= 32'h0;
+        else if (~isSampOutZone)
+          respDataReg <=
+            isSampRegZone
+              ? (io_bus_reqAddr[5:2] == 4'h2
+                   ? {8'h0, sampMask}
+                   : io_bus_reqAddr[5:2] == 4'h1
+                       ? sampBound
+                       : (|(io_bus_reqAddr[5:2]))
+                           ? 32'h0
+                           : {5'h0,
+                              sampTargetN,
+                              3'h0,
+                              sampBits,
+                              3'h0,
+                              sampOutPack16,
+                              sampRateMode,
+                              sampMode})
+              : isCtrlAddr ? {30'h0, sampActive, anyBusy} : isStateIdx ? curWord : 32'h0;
+      end
+      respFromSampOut <= cpuFire & ~io_bus_reqWrite & isSampOutZone;
+      if (cpuFire & ~io_bus_reqWrite & isSampOutZone) begin
+        respSampPack16 <= sampOutPack16;
+        respSampOddSel <= io_bus_reqAddr[2];
+      end
     end
   end // always @(posedge)
+  out_512x32 outEven_ext (
+    .R0_addr (sampOutPack16 ? io_bus_reqAddr[10:2] : io_bus_reqAddr[11:3]),
+    .R0_en   (cpuReadSamp & (sampOutPack16 | ~(io_bus_reqAddr[2]))),
+    .R0_clk  (clock),
+    .R0_data (_outEven_ext_R0_data),
+    .W0_addr (_GEN_7 ? 9'h0 : sampOutCnt[9:1]),
+    .W0_en   (_GEN & ~_GEN_6 & _GEN_5 & ~(sampOutCnt[0])),
+    .W0_clk  (clock),
+    .W0_data (_GEN_7 ? 32'h0 : casez_tmp_3)
+  );
+  out_512x32 outOdd_ext (
+    .R0_addr (sampOutPack16 ? io_bus_reqAddr[10:2] : io_bus_reqAddr[11:3]),
+    .R0_en   (cpuReadSamp & (sampOutPack16 | io_bus_reqAddr[2])),
+    .R0_clk  (clock),
+    .R0_data (_outOdd_ext_R0_data),
+    .W0_addr (_GEN_8 ? 9'h0 : sampOutCnt[9:1]),
+    .W0_en   (_GEN & ~_GEN_6 & _GEN_5 & sampOutCnt[0]),
+    .W0_clk  (clock),
+    .W0_data (_GEN_8 ? 32'h0 : casez_tmp_3)
+  );
   assign io_bus_reqReady = io_bus_reqReady_0;
   assign io_bus_respValid = respValidReg;
-  assign io_bus_respRdata = respDataReg;
+  assign io_bus_respRdata =
+    respFromSampOut
+      ? (respSampPack16
+           ? {_outOdd_ext_R0_data[15:0], _outEven_ext_R0_data[15:0]}
+           : respSampOddSel ? _outOdd_ext_R0_data : _outEven_ext_R0_data)
+      : respDataReg;
 endmodule
 
 module MontMulPipe(

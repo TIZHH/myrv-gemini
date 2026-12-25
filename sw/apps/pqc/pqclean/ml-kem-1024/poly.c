@@ -1,5 +1,8 @@
 #include "cbd.h"
 #include "ntt.h"
+#ifdef USE_HW_SAMPLER
+#include "keccak_drv.h"
+#endif
 #ifdef USE_HW_NTT
 #include "ntt_drv.h"
 #endif
@@ -182,6 +185,10 @@ void PQCLEAN_MLKEM1024_CLEAN_poly_tomsg(uint8_t msg[KYBER_INDCPA_MSGBYTES], cons
 *              - uint8_t nonce: one-byte input nonce
 **************************************************/
 void PQCLEAN_MLKEM1024_CLEAN_poly_getnoise_eta1(poly *r, const uint8_t seed[KYBER_SYMBYTES], uint8_t nonce) {
+#ifdef USE_HW_SAMPLER
+    keccak_hw_sample_kem_cbd(r->coeffs, seed, nonce, KYBER_ETA1);
+    return;
+#endif
     uint8_t buf[KYBER_ETA1 * KYBER_N / 4];
     prf(buf, sizeof(buf), seed, nonce);
     PQCLEAN_MLKEM1024_CLEAN_poly_cbd_eta1(r, buf);
@@ -200,6 +207,10 @@ void PQCLEAN_MLKEM1024_CLEAN_poly_getnoise_eta1(poly *r, const uint8_t seed[KYBE
 *              - uint8_t nonce: one-byte input nonce
 **************************************************/
 void PQCLEAN_MLKEM1024_CLEAN_poly_getnoise_eta2(poly *r, const uint8_t seed[KYBER_SYMBYTES], uint8_t nonce) {
+#ifdef USE_HW_SAMPLER
+    keccak_hw_sample_kem_cbd(r->coeffs, seed, nonce, KYBER_ETA2);
+    return;
+#endif
     uint8_t buf[KYBER_ETA2 * KYBER_N / 4];
     prf(buf, sizeof(buf), seed, nonce);
     PQCLEAN_MLKEM1024_CLEAN_poly_cbd_eta2(r, buf);

@@ -1,5 +1,8 @@
 #include "indcpa.h"
 #include "ntt.h"
+#ifdef USE_HW_SAMPLER
+#include "keccak_drv.h"
+#endif
 #include "params.h"
 #include "poly.h"
 #include "polyvec.h"
@@ -155,6 +158,16 @@ static unsigned int rej_uniform(int16_t *r,
 #define GEN_MATRIX_NBLOCKS ((12*KYBER_N/8*(1 << 12)/KYBER_Q + XOF_BLOCKBYTES)/XOF_BLOCKBYTES)
 // Not static for benchmarking
 void PQCLEAN_MLKEM768_CLEAN_gen_matrix(polyvec *a, const uint8_t seed[KYBER_SYMBYTES], int transposed) {
+#ifdef USE_HW_SAMPLER
+    for (unsigned int i = 0; i < KYBER_K; i++) {
+        for (unsigned int j = 0; j < KYBER_K; j++) {
+            uint8_t x = transposed ? (uint8_t)i : (uint8_t)j;
+            uint8_t y = transposed ? (uint8_t)j : (uint8_t)i;
+            keccak_hw_sample_kem_uniform(a[i].vec[j].coeffs, seed, x, y);
+        }
+    }
+    return;
+#endif
     unsigned int ctr, i, j;
     unsigned int buflen;
     uint8_t buf[GEN_MATRIX_NBLOCKS * XOF_BLOCKBYTES];

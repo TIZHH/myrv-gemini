@@ -1,4 +1,7 @@
 #include "ntt.h"
+#ifdef USE_HW_SAMPLER
+#include "keccak_drv.h"
+#endif
 #ifdef USE_HW_NTT
 #include "ntt_drv.h"
 #endif
@@ -354,6 +357,10 @@ static unsigned int rej_uniform(int32_t *a,
 void PQCLEAN_MLDSA65_CLEAN_poly_uniform(poly *a,
                                         const uint8_t seed[SEEDBYTES],
                                         uint16_t nonce) {
+#ifdef USE_HW_SAMPLER
+    keccak_hw_sample_dsa_uniform(a->coeffs, seed, nonce);
+    return;
+#endif
     unsigned int i, ctr, off;
     unsigned int buflen = POLY_UNIFORM_NBLOCKS * STREAM128_BLOCKBYTES;
     uint8_t buf[POLY_UNIFORM_NBLOCKS * STREAM128_BLOCKBYTES + 2];
@@ -431,6 +438,10 @@ static unsigned int rej_eta(int32_t *a,
 void PQCLEAN_MLDSA65_CLEAN_poly_uniform_eta(poly *a,
         const uint8_t seed[CRHBYTES],
         uint16_t nonce) {
+#ifdef USE_HW_SAMPLER
+    keccak_hw_sample_dsa_eta(a->coeffs, seed, nonce, ETA);
+    return;
+#endif
     unsigned int ctr;
     unsigned int buflen = POLY_UNIFORM_ETA_NBLOCKS * STREAM256_BLOCKBYTES;
     uint8_t buf[POLY_UNIFORM_ETA_NBLOCKS * STREAM256_BLOCKBYTES];
@@ -463,6 +474,10 @@ void PQCLEAN_MLDSA65_CLEAN_poly_uniform_eta(poly *a,
 void PQCLEAN_MLDSA65_CLEAN_poly_uniform_gamma1(poly *a,
         const uint8_t seed[CRHBYTES],
         uint16_t nonce) {
+#ifdef USE_HW_SAMPLER
+    keccak_hw_sample_dsa_gamma1(a->coeffs, seed, nonce, GAMMA1);
+    return;
+#endif
     uint8_t buf[POLY_UNIFORM_GAMMA1_NBLOCKS * STREAM256_BLOCKBYTES];
     stream256_state state;
 

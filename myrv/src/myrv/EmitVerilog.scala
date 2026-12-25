@@ -85,6 +85,7 @@ object EmitVerilog extends App {
           case "8k"   => cacheCfg = CacheConfig(enabled = true, sets = 256, ways = 2, lineBytes = 16)
           case "16k"  => cacheCfg = CacheConfig(enabled = true, sets = 512, ways = 2, lineBytes = 16)
           case "32k"  => cacheCfg = CacheConfig(enabled = true, sets = 1024, ways = 2, lineBytes = 16)
+          case "64k"  => cacheCfg = CacheConfig(enabled = true, sets = 2048, ways = 2, lineBytes = 16)
           case other =>
             System.err.println(s"Unknown --cache mode: $other (expected none|dm|2way|4k|8k|16k|32k)")
             sys.exit(1)

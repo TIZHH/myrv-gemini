@@ -41,7 +41,7 @@ for v in 512 768 1024; do
     sw/apps/pqc/bench_kem.c -lgcc -o "$TMP_DIR/${name}_hwk.elf"
   "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}_hwk.elf" "$OUT_BIN/${name}_hwk.bin"
 
-  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DUSE_HW_NTT -DKEM_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
+  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DUSE_HW_SAMPLER -DUSE_HW_NTT -DKEM_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
     sw/fpga/fpga_crt0.S sw/common/runtime.c \
     sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
     sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
@@ -73,7 +73,7 @@ for v in 44 65 87; do
     sw/apps/pqc/bench_dsa.c -lgcc -o "$TMP_DIR/${name}_hwk.elf"
   "$RV_OBJCOPY" -O binary "$TMP_DIR/${name}_hwk.elf" "$OUT_BIN/${name}_hwk.bin"
 
-  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DUSE_HW_NTT -DDSA_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
+  "$RV_CC" "${RV_FLAGS[@]}" -DUSE_HW_KECCAK -DUSE_HW_SAMPLER -DUSE_HW_NTT -DDSA_VARIANT="${v}" -I"$src" -T sw/fpga/fpga_ram512k.ld \
     sw/fpga/fpga_crt0.S sw/common/runtime.c \
     sw/apps/pqc/pqc_libc.c sw/apps/pqc/pqc_randombytes.c \
     sw/apps/pqc/pqclean/common/fips202.c "$src"/*.c \
