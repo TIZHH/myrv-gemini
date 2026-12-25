@@ -394,9 +394,11 @@ static inline int kem_fast_verify(const uint8_t *a, const uint8_t *b, size_t len
   return (int)((-(uint64_t)r) >> 63);
 }
 
-/* Constant-time word-level cmov() */
+/* Constant-time word-level cmov() with compiler barrier preventing secret branch */
 static inline void kem_fast_cmov(uint8_t *r, const uint8_t *x, size_t len, uint8_t b) {
-  uint32_t mask32 = -(uint32_t)(b & 1u);
+  uint32_t cond = (uint32_t)(b & 1u);
+  __asm__ volatile("" : "+r"(cond));
+  uint32_t mask32 = -cond;
   size_t i = 0u;
   if (((((uintptr_t)r) | ((uintptr_t)x)) & 3u) == 0u) {
     uint32_t *wr = (uint32_t *)(void *)r;
