@@ -25,6 +25,9 @@ SW_SUITE = [
     "ml_dsa_44.bin",
     "ml_dsa_65.bin",
     "ml_dsa_87.bin",
+    "slh_dsa_128f.bin",
+    "falcon_512.bin",
+    "falcon_1024.bin",
 ]
 
 HWK_SUITE = [
@@ -34,6 +37,9 @@ HWK_SUITE = [
     "ml_dsa_44_hwk.bin",
     "ml_dsa_65_hwk.bin",
     "ml_dsa_87_hwk.bin",
+    "slh_dsa_128f_hwk.bin",
+    "falcon_512_hwk.bin",
+    "falcon_1024_hwk.bin",
 ]
 
 HWKN_SUITE = [
@@ -43,6 +49,9 @@ HWKN_SUITE = [
     "ml_dsa_44_hwkn.bin",
     "ml_dsa_65_hwkn.bin",
     "ml_dsa_87_hwkn.bin",
+    "slh_dsa_128f_hwk.bin",
+    "falcon_512_hwkn.bin",
+    "falcon_1024_hwkn.bin",
 ]
 
 

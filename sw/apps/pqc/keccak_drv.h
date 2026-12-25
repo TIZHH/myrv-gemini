@@ -67,6 +67,103 @@ static inline void keccak_hw_permute(uint64_t state[25]) {
   }
 }
 
+/* Direct MMIO XOR-absorb + squeeze for one-shot SHAKE128/256 & SHA3-256/512:
+ * Zero malloc, zero 200B RAM buffer, 1-cycle hw_clear, reads ONLY ceil(outlen/4) words! */
+static inline void keccak_hw_xor_words_block(const uint8_t *in, uint32_t nwords) {
+  volatile uint32_t *xorw = KECCAK_XOR_REG;
+  if ((((uintptr_t)in) & 3u) == 0u) {
+    const uint32_t *src = (const uint32_t *)(const void *)in;
+    uint32_t i = 0u;
+    while (i + 4u <= nwords) {
+      xorw[i + 0u] = src[i + 0u];
+      xorw[i + 1u] = src[i + 1u];
+      xorw[i + 2u] = src[i + 2u];
+      xorw[i + 3u] = src[i + 3u];
+      i += 4u;
+    }
+    while (i < nwords) {
+      xorw[i] = src[i];
+      ++i;
+    }
+  } else {
+    for (uint32_t i = 0u; i < nwords; ++i) {
+      uint32_t p = i << 2;
+      xorw[i] = (uint32_t)in[p] | ((uint32_t)in[p + 1u] << 8) |
+                ((uint32_t)in[p + 2u] << 16) | ((uint32_t)in[p + 3u] << 24);
+    }
+  }
+}
+
+static inline void keccak_hw_read_state_bytes(uint8_t *out, uint32_t len) {
+  volatile uint32_t *st = KECCAK_STATE_REG;
+  uint32_t nwords = len >> 2;
+  if ((((uintptr_t)out) & 3u) == 0u) {
+    uint32_t *dst = (uint32_t *)(void *)out;
+    uint32_t i = 0u;
+    while (i + 4u <= nwords) {
+      dst[i + 0u] = st[i + 0u];
+      dst[i + 1u] = st[i + 1u];
+      dst[i + 2u] = st[i + 2u];
+      dst[i + 3u] = st[i + 3u];
+      i += 4u;
+    }
+    while (i < nwords) {
+      dst[i] = st[i];
+      ++i;
+    }
+  } else {
+    for (uint32_t i = 0u; i < nwords; ++i) {
+      uint32_t v = st[i];
+      uint32_t p = i << 2;
+      out[p + 0u] = (uint8_t)(v);
+      out[p + 1u] = (uint8_t)(v >> 8);
+      out[p + 2u] = (uint8_t)(v >> 16);
+      out[p + 3u] = (uint8_t)(v >> 24);
+    }
+  }
+  uint32_t rem = len & 3u;
+  if (rem) {
+    uint32_t v = st[nwords];
+    uint32_t p = nwords << 2;
+    for (uint32_t b = 0u; b < rem; ++b) {
+      out[p + b] = (uint8_t)(v >> (b << 3));
+    }
+  }
+}
+
+static inline void keccak_hw_oneshot(uint8_t *out, uint32_t outlen,
+                                     const uint8_t *in, uint32_t inlen,
+                                     uint32_t rate, uint8_t domain) {
+  uint32_t rate_words = rate >> 2;
+  keccak_hw_clear();
+  while (inlen >= rate) {
+    keccak_hw_xor_words_block(in, rate_words);
+    keccak_hw_start();
+    in += rate;
+    inlen -= rate;
+  }
+  uint32_t nwords = inlen >> 2;
+  if (nwords) {
+    keccak_hw_xor_words_block(in, nwords);
+  }
+  uint32_t rem = inlen & 3u;
+  uint32_t tail = (uint32_t)domain << (rem << 3);
+  uint32_t p = nwords << 2;
+  for (uint32_t b = 0u; b < rem; ++b) {
+    tail |= (uint32_t)in[p + b] << (b << 3);
+  }
+  KECCAK_XOR_REG[nwords] = tail;
+  KECCAK_XOR_REG[rate_words - 1u] = 0x80000000u;
+
+  while (outlen > 0u) {
+    uint32_t chunk = (outlen < rate) ? outlen : rate;
+    keccak_hw_start();
+    keccak_hw_read_state_bytes(out, chunk);
+    out += chunk;
+    outlen -= chunk;
+  }
+}
+
 /* Load arbitrary-alignment little-endian bytes (multiple of 4) into KECCAK_STATE_REG */
 static inline void keccak_hw_load_words(const uint8_t *src, uint32_t nwords) {
   volatile uint32_t *hw = KECCAK_STATE_REG;

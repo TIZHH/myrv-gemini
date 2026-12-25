@@ -51,9 +51,20 @@
 #define NTT_DSA_QINV       0xFC7FDFFFu /* -8380417^{-1} mod 2^32 */
 #define NTT_DSA_SCALE_INTT 41978u      /* (256^{-1} * 2^64) mod 8380417 -> matches PQClean invntt_tomont */
 
-#define NTT_PROFILE_NONE   0u
-#define NTT_PROFILE_KEM    1u
-#define NTT_PROFILE_DSA    2u
+#define NTT_FALCON_Q             12289u
+#define NTT_FALCON_QINV          0xF7002FFFu /* -12289^{-1} mod 2^32 */
+#define NTT_FALCON_R16           4091u       /* 2^16 mod 12289 */
+#define NTT_FALCON_R48           11227u      /* 2^48 mod 12289 -> Mont32(x, R48) = x * 2^16 mod q */
+#define NTT_FALCON_SCALE_INTT_9  7510u       /* (512^{-1} * 2^32) mod 12289 */
+#define NTT_FALCON_SCALE_INTT_10 3755u       /* (1024^{-1} * 2^32) mod 12289 */
+#define NTT_FALCON_SCALE_VRFY_9  910u        /* (512^{-1} * 2^48) mod 12289 -> fused PWM1+INTT */
+#define NTT_FALCON_SCALE_VRFY_10 455u        /* (1024^{-1} * 2^48) mod 12289 -> fused PWM1+INTT */
+
+#define NTT_PROFILE_NONE      0u
+#define NTT_PROFILE_KEM       1u
+#define NTT_PROFILE_DSA       2u
+#define NTT_PROFILE_FALCON512 3u
+#define NTT_PROFILE_FALCON1024 4u
 
 extern uint32_t g_ntt_hw_profile;
 
@@ -272,6 +283,133 @@ static inline void ntt_hw_dsa_poly_vec_pwm(int32_t *r_vec, const int32_t a[256],
     *NTT_CTRL_REG = NTT_CMD_WORD(NTT_OP_PWM1, 2u, 0u, 1u, 0u);
     ntt_hw_dsa_read_slot(2u, r_vec + (i << 8));
   }
+}
+
+/* =========================================================================
+ * FN-DSA / Falcon (q = 12289, N = 512 or 1024, complete NTT, 16-bit packed I/O)
+ * Zero RTL changes: reconfigures the exact same universal NttAccel at runtime!
+ * ========================================================================= */
+
+static inline void ntt_hw_ensure_falcon(uint32_t logn, const uint16_t *gmb) {
+  uint32_t target = (logn == 9u) ? NTT_PROFILE_FALCON512 : NTT_PROFILE_FALCON1024;
+  if (g_ntt_hw_profile == target) {
+    return;
+  }
+  uint32_t n = 1u << logn;
+  *NTT_MOD_Q_REG    = NTT_FALCON_Q;
+  *NTT_MOD_QINV_REG = NTT_FALCON_QINV;
+  *NTT_CFG_REG      = NTT_CFG_WORD(logn, 0u, logn - 1u, 1u, 1u); /* N=512/1024, ioPack16=1, ioNormEn=1 */
+  *NTT_SCALE_F_REG  = (logn == 9u) ? NTT_FALCON_SCALE_INTT_9 : NTT_FALCON_SCALE_INTT_10;
+
+  /* Convert Falcon 16-bit Montgomery GMb[k] = (g^rev(k) * 2^16) to 32-bit Montgomery (g^rev(k) * 2^32) */
+  volatile uint32_t *tw = NTT_TW_RAM;
+  tw[0] = 0u;
+  for (uint32_t k = 1u; k < n; ++k) {
+    tw[k] = ((uint32_t)gmb[k] * NTT_FALCON_R16) % NTT_FALCON_Q;
+  }
+  g_ntt_hw_profile = target;
+}
+
+static inline void ntt_hw_falcon_write_slot(uint32_t slot, const uint16_t *a, uint32_t logn) {
+  uint32_t words = 1u << (logn - 1u); /* 256 words (N=512) or 512 words (N=1024) */
+  volatile uint32_t *dst = NTT_POLY_RAM + (slot << (logn - 1u));
+  if ((((uintptr_t)a) & 3u) == 0u) {
+    const uint32_t *src = (const uint32_t *)(const void *)a;
+    for (uint32_t i = 0u; i < words; i += 4u) {
+      dst[i + 0u] = src[i + 0u];
+      dst[i + 1u] = src[i + 1u];
+      dst[i + 2u] = src[i + 2u];
+      dst[i + 3u] = src[i + 3u];
+    }
+  } else {
+    for (uint32_t i = 0u; i < words; ++i) {
+      uint32_t lo = a[2u * i];
+      uint32_t hi = a[2u * i + 1u];
+      dst[i] = lo | (hi << 16);
+    }
+  }
+}
+
+static inline void ntt_hw_falcon_read_slot(uint32_t slot, uint16_t *a, uint32_t logn) {
+  uint32_t words = 1u << (logn - 1u);
+  volatile uint32_t *src = NTT_POLY_RAM + (slot << (logn - 1u));
+  if ((((uintptr_t)a) & 3u) == 0u) {
+    uint32_t *dst = (uint32_t *)(void *)a;
+    for (uint32_t i = 0u; i < words; i += 4u) {
+      dst[i + 0u] = src[i + 0u];
+      dst[i + 1u] = src[i + 1u];
+      dst[i + 2u] = src[i + 2u];
+      dst[i + 3u] = src[i + 3u];
+    }
+  } else {
+    for (uint32_t i = 0u; i < words; ++i) {
+      uint32_t w = src[i];
+      a[2u * i]      = (uint16_t)(w & 0xFFFFu);
+      a[2u * i + 1u] = (uint16_t)(w >> 16);
+    }
+  }
+}
+
+static inline void ntt_hw_falcon_ntt(uint16_t *a, uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  ntt_hw_falcon_write_slot(0u, a, logn);
+  *NTT_CTRL_REG = NTT_CMD_WORD(NTT_OP_NTT, 0u, 0u, 0u, 0u);
+  ntt_hw_falcon_read_slot(0u, a, logn);
+}
+
+static inline void ntt_hw_falcon_invntt(uint16_t *a, uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  ntt_hw_falcon_write_slot(0u, a, logn);
+  *NTT_SCALE_F_REG = (logn == 9u) ? NTT_FALCON_SCALE_INTT_9 : NTT_FALCON_SCALE_INTT_10;
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_INTT, 0u, 0u, 0u, NTT_CMD_SCALE_EN);
+  ntt_hw_falcon_read_slot(0u, a, logn);
+}
+
+static inline void ntt_hw_falcon_tomonty(uint16_t *a, uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  ntt_hw_falcon_write_slot(0u, a, logn);
+  *NTT_SCALE_F_REG = NTT_FALCON_R48;
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_SCALE, 0u, 0u, 0u, 0u);
+  ntt_hw_falcon_read_slot(0u, a, logn);
+}
+
+/* Fused to_ntt_monty: single host->NttAccel->host round-trip for NTT + *2^16 */
+static inline void ntt_hw_falcon_ntt_tomonty(uint16_t *h, uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  ntt_hw_falcon_write_slot(0u, h, logn);
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_NTT, 0u, 0u, 0u, 0u);
+  *NTT_SCALE_F_REG = NTT_FALCON_R48;
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_SCALE, 0u, 0u, 0u, 0u);
+  ntt_hw_falcon_read_slot(0u, h, logn);
+}
+
+static inline void ntt_hw_falcon_pwm(uint16_t *f, const uint16_t *g, uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  ntt_hw_falcon_write_slot(0u, f, logn);
+  ntt_hw_falcon_write_slot(1u, g, logn);
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_PWM1, 0u, 0u, 1u, 0u);
+  *NTT_SCALE_F_REG = NTT_FALCON_R48;
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_SCALE, 0u, 0u, 0u, 0u);
+  ntt_hw_falcon_read_slot(0u, f, logn);
+}
+
+/* Fused on-chip Falcon verification core:
+ *   tt = INTT(NTT(s2 mod q) * h * 2^-16) - c0  (mod q)
+ * Executes ALL 5 polynomial steps inside NttAccel with ZERO intermediate CPU traffic! */
+static inline void ntt_hw_falcon_verify_fused(uint16_t *tt, const int16_t *s2,
+                                              const uint16_t *h, const uint16_t *c0,
+                                              uint32_t logn, const uint16_t *gmb) {
+  ntt_hw_ensure_falcon(logn, gmb);
+  /* ioNormEn=1 automatically reduces signed int16_t s2 into canonical [0, q-1]! */
+  ntt_hw_falcon_write_slot(0u, (const uint16_t *)s2, logn);
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_NTT, 0u, 0u, 0u, 0u);
+  ntt_hw_falcon_write_slot(1u, h, logn);
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_PWM1, 0u, 0u, 1u, 0u);
+  *NTT_SCALE_F_REG = (logn == 9u) ? NTT_FALCON_SCALE_VRFY_9 : NTT_FALCON_SCALE_VRFY_10;
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_INTT, 0u, 0u, 0u, NTT_CMD_SCALE_EN);
+  ntt_hw_falcon_write_slot(1u, c0, logn);
+  *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_ADDSUB, 0u, 0u, 1u, NTT_CMD_SUB_EN);
+  ntt_hw_falcon_read_slot(0u, tt, logn);
 }
 
 #endif

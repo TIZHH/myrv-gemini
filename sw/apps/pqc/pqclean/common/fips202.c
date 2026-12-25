@@ -861,6 +861,12 @@ void shake256_ctx_release(shake256ctx *state) {
  **************************************************/
 void shake128(uint8_t *output, size_t outlen,
               const uint8_t *input, size_t inlen) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    PQC_PROF_KECCAK_ENTER();
+    keccak_hw_oneshot(output, (uint32_t)outlen, input, (uint32_t)inlen, SHAKE128_RATE, 0x1Fu);
+    PQC_PROF_KECCAK_EXIT();
+    return;
+#else
     size_t nblocks = outlen / SHAKE128_RATE;
     uint8_t t[SHAKE128_RATE];
     shake128ctx s;
@@ -872,17 +878,13 @@ void shake128(uint8_t *output, size_t outlen,
     outlen -= nblocks * SHAKE128_RATE;
 
     if (outlen) {
-#if defined(__riscv) && defined(USE_HW_KECCAK)
-        KeccakF1600_StatePermute(s.ctx);
-        rv32_copy_from_state(output, (const uint8_t *)(const void *)s.ctx, outlen);
-#else
         shake128_squeezeblocks(t, 1, &s);
         for (size_t i = 0; i < outlen; ++i) {
             output[i] = t[i];
         }
-#endif
     }
     shake128_ctx_release(&s);
+#endif
 }
 
 /*************************************************
@@ -897,6 +899,12 @@ void shake128(uint8_t *output, size_t outlen,
  **************************************************/
 void shake256(uint8_t *output, size_t outlen,
               const uint8_t *input, size_t inlen) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    PQC_PROF_KECCAK_ENTER();
+    keccak_hw_oneshot(output, (uint32_t)outlen, input, (uint32_t)inlen, SHAKE256_RATE, 0x1Fu);
+    PQC_PROF_KECCAK_EXIT();
+    return;
+#else
     size_t nblocks = outlen / SHAKE256_RATE;
     uint8_t t[SHAKE256_RATE];
     shake256ctx s;
@@ -908,17 +916,13 @@ void shake256(uint8_t *output, size_t outlen,
     outlen -= nblocks * SHAKE256_RATE;
 
     if (outlen) {
-#if defined(__riscv) && defined(USE_HW_KECCAK)
-        KeccakF1600_StatePermute(s.ctx);
-        rv32_copy_from_state(output, (const uint8_t *)(const void *)s.ctx, outlen);
-#else
         shake256_squeezeblocks(t, 1, &s);
         for (size_t i = 0; i < outlen; ++i) {
             output[i] = t[i];
         }
-#endif
     }
     shake256_ctx_release(&s);
+#endif
 }
 
 void sha3_256_inc_init(sha3_256incctx *state) {
@@ -968,13 +972,14 @@ void sha3_256_inc_finalize(uint8_t *output, sha3_256incctx *state) {
  *              - size_t inlen:   length of input in bytes
  **************************************************/
 void sha3_256(uint8_t *output, const uint8_t *input, size_t inlen) {
-    uint64_t s[25];
-    keccak_absorb(s, SHA3_256_RATE, input, inlen, 0x06);
 #if defined(__riscv) && defined(USE_HW_KECCAK)
-    KeccakF1600_StatePermute(s);
-    rv32_copy_from_state(output, (const uint8_t *)(const void *)s, 32u);
+    PQC_PROF_KECCAK_ENTER();
+    keccak_hw_oneshot(output, 32u, input, (uint32_t)inlen, SHA3_256_RATE, 0x06u);
+    PQC_PROF_KECCAK_EXIT();
 #else
+    uint64_t s[25];
     uint8_t t[SHA3_256_RATE];
+    keccak_absorb(s, SHA3_256_RATE, input, inlen, 0x06);
     keccak_squeezeblocks(t, 1, s, SHA3_256_RATE);
     for (size_t i = 0; i < 32; i++) {
         output[i] = t[i];
@@ -1090,13 +1095,14 @@ void sha3_512_inc_finalize(uint8_t *output, sha3_512incctx *state) {
  *              - size_t inlen:   length of input in bytes
  **************************************************/
 void sha3_512(uint8_t *output, const uint8_t *input, size_t inlen) {
-    uint64_t s[25];
-    keccak_absorb(s, SHA3_512_RATE, input, inlen, 0x06);
 #if defined(__riscv) && defined(USE_HW_KECCAK)
-    KeccakF1600_StatePermute(s);
-    rv32_copy_from_state(output, (const uint8_t *)(const void *)s, 64u);
+    PQC_PROF_KECCAK_ENTER();
+    keccak_hw_oneshot(output, 64u, input, (uint32_t)inlen, SHA3_512_RATE, 0x06u);
+    PQC_PROF_KECCAK_EXIT();
 #else
+    uint64_t s[25];
     uint8_t t[SHA3_512_RATE];
+    keccak_absorb(s, SHA3_512_RATE, input, inlen, 0x06);
     keccak_squeezeblocks(t, 1, s, SHA3_512_RATE);
     for (size_t i = 0; i < 64; i++) {
         output[i] = t[i];
