@@ -14,6 +14,81 @@
 #include "pqc_prof.h"
 #if defined(__riscv) && defined(USE_HW_KECCAK)
 #include "keccak_drv.h"
+
+/* Fast little-endian RV32 word-level helpers for HW-Keccak absorb/squeeze */
+static inline void rv32_zero_state25(uint64_t *s) {
+    uint32_t *w = (uint32_t *)(void *)s;
+    for (size_t i = 0; i < 50; i += 5) {
+        w[i + 0] = 0u;
+        w[i + 1] = 0u;
+        w[i + 2] = 0u;
+        w[i + 3] = 0u;
+        w[i + 4] = 0u;
+    }
+}
+
+static inline void rv32_xor_bytes(uint8_t *dst, const uint8_t *src, size_t len) {
+    if ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0u) {
+        uint32_t       *dw = (uint32_t *)(void *)dst;
+        const uint32_t *sw = (const uint32_t *)(const void *)src;
+        size_t nwords = len >> 2;
+        size_t i = 0;
+        for (; i + 4u <= nwords; i += 4u) {
+            dw[i + 0u] ^= sw[i + 0u];
+            dw[i + 1u] ^= sw[i + 1u];
+            dw[i + 2u] ^= sw[i + 2u];
+            dw[i + 3u] ^= sw[i + 3u];
+        }
+        for (; i < nwords; ++i) {
+            dw[i] ^= sw[i];
+        }
+        size_t done = nwords << 2;
+        dst += done;
+        src += done;
+        len -= done;
+    }
+    while (len--) {
+        *dst++ ^= *src++;
+    }
+}
+
+static inline void rv32_copy_from_state(uint8_t *dst, const uint8_t *src, size_t len) {
+    if ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0u) {
+        uint32_t       *dw = (uint32_t *)(void *)dst;
+        const uint32_t *sw = (const uint32_t *)(const void *)src;
+        size_t nwords = len >> 2;
+        size_t i = 0;
+        for (; i + 4u <= nwords; i += 4u) {
+            dw[i + 0u] = sw[i + 0u];
+            dw[i + 1u] = sw[i + 1u];
+            dw[i + 2u] = sw[i + 2u];
+            dw[i + 3u] = sw[i + 3u];
+        }
+        for (; i < nwords; ++i) {
+            dw[i] = sw[i];
+        }
+        size_t done = nwords << 2;
+        dst += done;
+        src += done;
+        len -= done;
+    } else if (((uintptr_t)src & 3u) == 0u) {
+        const uint32_t *sw = (const uint32_t *)(const void *)src;
+        size_t nwords = len >> 2;
+        for (size_t i = 0; i < nwords; ++i) {
+            uint32_t v = sw[i];
+            dst[0] = (uint8_t)(v);
+            dst[1] = (uint8_t)(v >> 8);
+            dst[2] = (uint8_t)(v >> 16);
+            dst[3] = (uint8_t)(v >> 24);
+            dst += 4;
+        }
+        src += (nwords << 2);
+        len &= 3u;
+    }
+    while (len--) {
+        *dst++ = *src++;
+    }
+}
 #endif
 
 #define NROUNDS 24
@@ -360,6 +435,21 @@ static void KeccakF1600_StatePermute(uint64_t *state) {
  **************************************************/
 static void keccak_absorb(uint64_t *s, uint32_t r, const uint8_t *m,
                           size_t mlen, uint8_t p) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    uint8_t *sb = (uint8_t *)(void *)s;
+    rv32_zero_state25(s);
+    while (mlen >= r) {
+        rv32_xor_bytes(sb, m, r);
+        KeccakF1600_StatePermute(s);
+        mlen -= r;
+        m += r;
+    }
+    if (mlen > 0u) {
+        rv32_xor_bytes(sb, m, mlen);
+    }
+    sb[mlen] ^= p;
+    sb[r - 1u] ^= 0x80u;
+#else
     size_t i;
     uint8_t t[200];
 
@@ -389,6 +479,7 @@ static void keccak_absorb(uint64_t *s, uint32_t r, const uint8_t *m,
     for (i = 0; i < r / 8; ++i) {
         s[i] ^= load64(t + 8 * i);
     }
+#endif
 }
 
 /*************************************************
@@ -406,6 +497,15 @@ static void keccak_absorb(uint64_t *s, uint32_t r, const uint8_t *m,
  **************************************************/
 static void keccak_squeezeblocks(uint8_t *h, size_t nblocks,
                                  uint64_t *s, uint32_t r) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    const uint8_t *sb = (const uint8_t *)(const void *)s;
+    while (nblocks > 0u) {
+        KeccakF1600_StatePermute(s);
+        rv32_copy_from_state(h, sb, r);
+        h += r;
+        nblocks--;
+    }
+#else
     while (nblocks > 0) {
         KeccakF1600_StatePermute(s);
         for (size_t i = 0; i < (r >> 3); i++) {
@@ -414,6 +514,7 @@ static void keccak_squeezeblocks(uint8_t *h, size_t nblocks,
         h += r;
         nblocks--;
     }
+#endif
 }
 
 /*************************************************
@@ -427,12 +528,17 @@ static void keccak_squeezeblocks(uint8_t *h, size_t nblocks,
  *                that have not been permuted, or not-yet-squeezed bytes.
  **************************************************/
 static void keccak_inc_init(uint64_t *s_inc) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    rv32_zero_state25(s_inc);
+    s_inc[25] = 0;
+#else
     size_t i;
 
     for (i = 0; i < 25; ++i) {
         s_inc[i] = 0;
     }
     s_inc[25] = 0;
+#endif
 }
 
 /*************************************************
@@ -451,6 +557,24 @@ static void keccak_inc_init(uint64_t *s_inc) {
  **************************************************/
 static void keccak_inc_absorb(uint64_t *s_inc, uint32_t r, const uint8_t *m,
                               size_t mlen) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    uint8_t *sb = (uint8_t *)(void *)s_inc;
+    size_t pos  = (size_t)s_inc[25];
+
+    while (mlen + pos >= r) {
+        size_t take = r - pos;
+        rv32_xor_bytes(sb + pos, m, take);
+        mlen -= take;
+        m += take;
+        pos = 0;
+        KeccakF1600_StatePermute(s_inc);
+    }
+    if (mlen > 0u) {
+        rv32_xor_bytes(sb + pos, m, mlen);
+        pos += mlen;
+    }
+    s_inc[25] = pos;
+#else
     size_t i;
 
     /* Recall that s_inc[25] is the non-absorbed bytes xored into the state */
@@ -471,6 +595,7 @@ static void keccak_inc_absorb(uint64_t *s_inc, uint32_t r, const uint8_t *m,
         s_inc[(s_inc[25] + i) >> 3] ^= (uint64_t)m[i] << (8 * ((s_inc[25] + i) & 0x07));
     }
     s_inc[25] += mlen;
+#endif
 }
 
 /*************************************************
@@ -487,11 +612,18 @@ static void keccak_inc_absorb(uint64_t *s_inc, uint32_t r, const uint8_t *m,
  *                                 Keccak-derived functions
  **************************************************/
 static void keccak_inc_finalize(uint64_t *s_inc, uint32_t r, uint8_t p) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    uint8_t *sb = (uint8_t *)(void *)s_inc;
+    sb[(size_t)s_inc[25]] ^= p;
+    sb[r - 1u] ^= 0x80u;
+    s_inc[25] = 0;
+#else
     /* After keccak_inc_absorb, we are guaranteed that s_inc[25] < r,
        so we can always use one more byte for p in the current state. */
     s_inc[s_inc[25] >> 3] ^= (uint64_t)p << (8 * (s_inc[25] & 0x07));
     s_inc[(r - 1) >> 3] ^= (uint64_t)128 << (8 * ((r - 1) & 0x07));
     s_inc[25] = 0;
+#endif
 }
 
 /*************************************************
@@ -509,6 +641,28 @@ static void keccak_inc_finalize(uint64_t *s_inc, uint32_t r, uint8_t p) {
  **************************************************/
 static void keccak_inc_squeeze(uint8_t *h, size_t outlen,
                                uint64_t *s_inc, uint32_t r) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    const uint8_t *sb = (const uint8_t *)(const void *)s_inc;
+    size_t rem = (size_t)s_inc[25];
+
+    if (rem > 0u) {
+        size_t take = (outlen < rem) ? outlen : rem;
+        rv32_copy_from_state(h, sb + (r - rem), take);
+        h += take;
+        outlen -= take;
+        rem -= take;
+    }
+
+    while (outlen > 0u) {
+        KeccakF1600_StatePermute(s_inc);
+        size_t take = (outlen < r) ? outlen : r;
+        rv32_copy_from_state(h, sb, take);
+        h += take;
+        outlen -= take;
+        rem = r - take;
+    }
+    s_inc[25] = rem;
+#else
     size_t i;
 
     /* First consume any bytes we still have sitting around */
@@ -532,6 +686,7 @@ static void keccak_inc_squeeze(uint8_t *h, size_t outlen,
         outlen -= i;
         s_inc[25] = r - i;
     }
+#endif
 }
 
 void shake128_inc_init(shake128incctx *state) {
@@ -717,10 +872,15 @@ void shake128(uint8_t *output, size_t outlen,
     outlen -= nblocks * SHAKE128_RATE;
 
     if (outlen) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+        KeccakF1600_StatePermute(s.ctx);
+        rv32_copy_from_state(output, (const uint8_t *)(const void *)s.ctx, outlen);
+#else
         shake128_squeezeblocks(t, 1, &s);
         for (size_t i = 0; i < outlen; ++i) {
             output[i] = t[i];
         }
+#endif
     }
     shake128_ctx_release(&s);
 }
@@ -748,10 +908,15 @@ void shake256(uint8_t *output, size_t outlen,
     outlen -= nblocks * SHAKE256_RATE;
 
     if (outlen) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+        KeccakF1600_StatePermute(s.ctx);
+        rv32_copy_from_state(output, (const uint8_t *)(const void *)s.ctx, outlen);
+#else
         shake256_squeezeblocks(t, 1, &s);
         for (size_t i = 0; i < outlen; ++i) {
             output[i] = t[i];
         }
+#endif
     }
     shake256_ctx_release(&s);
 }
@@ -804,17 +969,17 @@ void sha3_256_inc_finalize(uint8_t *output, sha3_256incctx *state) {
  **************************************************/
 void sha3_256(uint8_t *output, const uint8_t *input, size_t inlen) {
     uint64_t s[25];
-    uint8_t t[SHA3_256_RATE];
-
-    /* Absorb input */
     keccak_absorb(s, SHA3_256_RATE, input, inlen, 0x06);
-
-    /* Squeeze output */
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    KeccakF1600_StatePermute(s);
+    rv32_copy_from_state(output, (const uint8_t *)(const void *)s, 32u);
+#else
+    uint8_t t[SHA3_256_RATE];
     keccak_squeezeblocks(t, 1, s, SHA3_256_RATE);
-
     for (size_t i = 0; i < 32; i++) {
         output[i] = t[i];
     }
+#endif
 }
 
 void sha3_384_inc_init(sha3_384incctx *state) {
@@ -926,15 +1091,15 @@ void sha3_512_inc_finalize(uint8_t *output, sha3_512incctx *state) {
  **************************************************/
 void sha3_512(uint8_t *output, const uint8_t *input, size_t inlen) {
     uint64_t s[25];
-    uint8_t t[SHA3_512_RATE];
-
-    /* Absorb input */
     keccak_absorb(s, SHA3_512_RATE, input, inlen, 0x06);
-
-    /* Squeeze output */
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    KeccakF1600_StatePermute(s);
+    rv32_copy_from_state(output, (const uint8_t *)(const void *)s, 64u);
+#else
+    uint8_t t[SHA3_512_RATE];
     keccak_squeezeblocks(t, 1, s, SHA3_512_RATE);
-
     for (size_t i = 0; i < 64; i++) {
         output[i] = t[i];
     }
+#endif
 }
