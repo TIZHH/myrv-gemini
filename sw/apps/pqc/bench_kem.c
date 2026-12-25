@@ -200,8 +200,12 @@ int main(void) {
   uint64_t seed = ((uint64_t)g_bench_cfg.seed_hi << 32) | (uint64_t)g_bench_cfg.seed_lo;
   if (seed == 0ULL) seed = rd_mcycle64() ^ 0xA5A55A5A12345678ULL;
 
-#ifdef USE_HW_KECCAK
+#if defined(USE_HW_KECCAK) && defined(USE_HW_NTT)
+  uart_puts("\r\n=== MyRV PQC Benchmark [HW-KECCAK+NTT]: " KEM_NAME " ===\r\n");
+#elif defined(USE_HW_KECCAK)
   uart_puts("\r\n=== MyRV PQC Benchmark [HW-KECCAK]: " KEM_NAME " ===\r\n");
+#elif defined(USE_HW_NTT)
+  uart_puts("\r\n=== MyRV PQC Benchmark [HW-NTT]: " KEM_NAME " ===\r\n");
 #else
   uart_puts("\r\n=== MyRV PQC Benchmark [SW]: " KEM_NAME " ===\r\n");
 #endif

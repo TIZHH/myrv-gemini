@@ -1,5 +1,8 @@
 #include "cbd.h"
 #include "ntt.h"
+#ifdef USE_HW_NTT
+#include "ntt_drv.h"
+#endif
 #include "params.h"
 #include "poly.h"
 #include "reduce.h"
@@ -202,7 +205,9 @@ void PQCLEAN_MLKEM768_CLEAN_poly_getnoise_eta2(poly *r, const uint8_t seed[KYBER
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_poly_ntt(poly *r) {
     PQCLEAN_MLKEM768_CLEAN_ntt(r->coeffs);
+#ifndef USE_HW_NTT
     PQCLEAN_MLKEM768_CLEAN_poly_reduce(r);
+#endif
 }
 
 /*************************************************
@@ -228,6 +233,10 @@ void PQCLEAN_MLKEM768_CLEAN_poly_invntt_tomont(poly *r) {
 *              - const poly *b: pointer to second input polynomial
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_poly_basemul_montgomery(poly *r, const poly *a, const poly *b) {
+#ifdef USE_HW_NTT
+    ntt_hw_kem_basemul_single(r->coeffs, a->coeffs, b->coeffs, PQCLEAN_MLKEM768_CLEAN_zetas);
+    return;
+#endif
     size_t i;
     for (i = 0; i < KYBER_N / 4; i++) {
         PQCLEAN_MLKEM768_CLEAN_basemul(&r->coeffs[4 * i], &a->coeffs[4 * i], &b->coeffs[4 * i], PQCLEAN_MLKEM768_CLEAN_zetas[64 + i]);

@@ -1,10 +1,18 @@
 #include "pqc_prof.h"
+#ifdef USE_HW_NTT
+#include "ntt_drv.h"
+#endif
 #include "ntt.h"
 #include "params.h"
 #include "reduce.h"
 #include <stdint.h>
 
+#ifdef USE_HW_NTT
+const int32_t PQCLEAN_MLDSA44_CLEAN_hw_zetas[N] = {
+#define zetas PQCLEAN_MLDSA44_CLEAN_hw_zetas
+#else
 static const int32_t zetas[N] = {
+#endif
     0,    25847, -2608894, -518909,   237124, -777960, -876248,   466468,
     1826347,  2353451, -359251, -2091905,  3119733, -2884855,  3111497,  2680103,
     2725464,  1024112, -1079900,  3585928, -549488, -1119584,  2619752, -2108549,
@@ -49,6 +57,11 @@ static const int32_t zetas[N] = {
 **************************************************/
 void PQCLEAN_MLDSA44_CLEAN_ntt(int32_t a[N]) {
     PQC_PROF_NTT_ENTER();
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_ntt(a, zetas);
+    PQC_PROF_NTT_EXIT();
+    return;
+#endif
     unsigned int len, start, j, k;
     int32_t zeta, t;
 
@@ -79,6 +92,11 @@ void PQCLEAN_MLDSA44_CLEAN_ntt(int32_t a[N]) {
 **************************************************/
 void PQCLEAN_MLDSA44_CLEAN_invntt_tomont(int32_t a[N]) {
     PQC_PROF_NTT_ENTER();
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_invntt(a, zetas);
+    PQC_PROF_NTT_EXIT();
+    return;
+#endif
     unsigned int start, len, j, k;
     int32_t t, zeta;
     const int32_t f = 41978; // mont^2/256

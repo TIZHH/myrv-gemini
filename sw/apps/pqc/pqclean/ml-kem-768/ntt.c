@@ -1,4 +1,7 @@
 #include "pqc_prof.h"
+#ifdef USE_HW_NTT
+#include "ntt_drv.h"
+#endif
 #include "ntt.h"
 #include "params.h"
 #include "reduce.h"
@@ -80,6 +83,11 @@ static int16_t fqmul(int16_t a, int16_t b) {
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_ntt(int16_t r[256]) {
     PQC_PROF_NTT_ENTER();
+#ifdef USE_HW_NTT
+    ntt_hw_kem_ntt(r, PQCLEAN_MLKEM768_CLEAN_zetas);
+    PQC_PROF_NTT_EXIT();
+    return;
+#endif
     unsigned int len, start, j, k;
     int16_t t, zeta;
 
@@ -108,6 +116,11 @@ void PQCLEAN_MLKEM768_CLEAN_ntt(int16_t r[256]) {
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_invntt(int16_t r[256]) {
     PQC_PROF_NTT_ENTER();
+#ifdef USE_HW_NTT
+    ntt_hw_kem_invntt(r, PQCLEAN_MLKEM768_CLEAN_zetas);
+    PQC_PROF_NTT_EXIT();
+    return;
+#endif
     unsigned int start, len, j, k;
     int16_t t, zeta;
     const int16_t f = 1441; // mont^2/128

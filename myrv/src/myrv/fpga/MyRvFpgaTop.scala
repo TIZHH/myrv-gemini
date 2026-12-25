@@ -58,7 +58,8 @@ class MyRvFpgaTop(
     BigInt(ramKb & 0xffff) |
       (BigInt(cacheKb & 0xff) << 16) |
       (BigInt(if (cfg.enableOoo) 1 else 0) << 24) |
-      (BigInt(effWidth & 0x7) << 25) |
+      (BigInt(effWidth & 0x3) << 25) |
+      (BigInt(if (cfg.enableNttAccel) 1 else 0) << 27) |
       (BigInt(if (cfg.enableStoreBuffer) 1 else 0) << 28) |
       (BigInt(if (cfg.cache.enablePrefetch) 1 else 0) << 29) |
       (BigInt(if (useBootRom) 1 else 0) << 30) |

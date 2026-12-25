@@ -1,4 +1,7 @@
 #include "ntt.h"
+#ifdef USE_HW_NTT
+#include "ntt_drv.h"
+#endif
 #include "params.h"
 #include "poly.h"
 #include "reduce.h"
@@ -153,6 +156,10 @@ void PQCLEAN_MLDSA44_CLEAN_poly_invntt_tomont(poly *a) {
 *              - const poly *b: pointer to second input polynomial
 **************************************************/
 void PQCLEAN_MLDSA44_CLEAN_poly_pointwise_montgomery(poly *c, const poly *a, const poly *b) {
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_pwm(c->coeffs, a->coeffs, b->coeffs, PQCLEAN_MLDSA44_CLEAN_hw_zetas);
+    return;
+#endif
     unsigned int i;
     DBENCH_START();
 

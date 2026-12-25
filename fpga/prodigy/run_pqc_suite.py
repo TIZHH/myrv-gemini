@@ -36,6 +36,15 @@ HWK_SUITE = [
     "ml_dsa_87_hwk.bin",
 ]
 
+HWKN_SUITE = [
+    "ml_kem_512_hwkn.bin",
+    "ml_kem_768_hwkn.bin",
+    "ml_kem_1024_hwkn.bin",
+    "ml_dsa_44_hwkn.bin",
+    "ml_dsa_65_hwkn.bin",
+    "ml_dsa_87_hwkn.bin",
+]
+
 
 def open_serial(port):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -130,8 +139,8 @@ def run_one(fd, bin_path, iters, seed, idle_timeout, log_fh, load_addr=0x8000000
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("port", help="Serial device, e.g. /dev/ttyUSB0")
-    ap.add_argument("--mode", choices=["hwk", "sw", "both"], default="hwk",
-                    help="hwk=HW-Keccak accelerated (default), sw=pure software, both=side-by-side")
+    ap.add_argument("--mode", choices=["hwkn", "hwk", "sw", "both", "all"], default="hwkn",
+                    help="hwkn=HW-Keccak+NTT (default), hwk=HW-Keccak only, sw=pure SW, both=SW+HWK, all=SW+HWK+HWKN")
     ap.add_argument("--iters", type=int, default=1,
                     help="Iterations per algorithm (e.g. 100, 1000, 10000)")
     ap.add_argument("--random-seed", action="store_true",
@@ -149,8 +158,12 @@ def main():
         suite = SW_SUITE
     elif args.mode == "hwk":
         suite = HWK_SUITE
-    else:
+    elif args.mode == "hwkn":
+        suite = HWKN_SUITE
+    elif args.mode == "both":
         suite = SW_SUITE + HWK_SUITE
+    else:
+        suite = SW_SUITE + HWK_SUITE + HWKN_SUITE
 
     bins_dir = Path(args.bins_dir)
     log_fh = open(args.log, "w", encoding="utf-8") if args.log else None

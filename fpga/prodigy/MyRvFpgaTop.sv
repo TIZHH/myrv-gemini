@@ -73638,6 +73638,1233 @@ module KeccakAccel(
   assign io_bus_respRdata = respDataReg;
 endmodule
 
+module MontMulPipe(
+  input         clock,
+                reset,
+  input  [31:0] io_inA,
+                io_inB,
+  input  [30:0] io_modQ,
+  input  [31:0] io_modQinv,
+  output [31:0] io_outRes
+);
+
+  reg  [63:0] s1T;
+  reg  [63:0] s2T;
+  reg  [31:0] s2M;
+  reg  [63:0] s3T;
+  reg  [63:0] s3Mq;
+  reg  [31:0] s4U;
+  reg  [31:0] s5Res;
+  wire [63:0] _s4U_T = s3T + s3Mq;
+  always @(posedge clock) begin
+    if (reset) begin
+      s1T <= 64'h0;
+      s2T <= 64'h0;
+      s2M <= 32'h0;
+      s3T <= 64'h0;
+      s3Mq <= 64'h0;
+      s4U <= 32'h0;
+      s5Res <= 32'h0;
+    end
+    else begin
+      s1T <= {32'h0, io_inA} * {32'h0, io_inB};
+      s2T <= s1T;
+      s2M <= s1T[31:0] * io_modQinv;
+      s3T <= s2T;
+      s3Mq <= {1'h0, {31'h0, s2M} * {32'h0, io_modQ}};
+      s4U <= _s4U_T[63:32];
+      s5Res <= s4U >= {1'h0, io_modQ} ? s4U - {1'h0, io_modQ} : s4U;
+    end
+  end // always @(posedge)
+  assign io_outRes = s5Res;
+endmodule
+
+// VCS coverage exclude_file
+module bank_2048x32(
+  input  [10:0] R0_addr,
+  input         R0_en,
+                R0_clk,
+  output [31:0] R0_data,
+  input  [10:0] W0_addr,
+  input         W0_en,
+                W0_clk,
+  input  [31:0] W0_data
+);
+
+  reg [31:0] Memory[0:2047];
+  reg        _R0_en_d0;
+  reg [10:0] _R0_addr_d0;
+  always @(posedge R0_clk) begin
+    _R0_en_d0 <= R0_en;
+    _R0_addr_d0 <= R0_addr;
+  end // always @(posedge)
+  always @(posedge W0_clk) begin
+    if (W0_en & 1'h1)
+      Memory[W0_addr] <= W0_data;
+  end // always @(posedge)
+  assign R0_data = _R0_en_d0 ? Memory[_R0_addr_d0] : 32'bx;
+endmodule
+
+// VCS coverage exclude_file
+module twMem_1024x32(
+  input  [9:0]  R0_addr,
+  input         R0_en,
+                R0_clk,
+  output [31:0] R0_data,
+  input  [9:0]  W0_addr,
+  input         W0_en,
+                W0_clk,
+  input  [31:0] W0_data
+);
+
+  reg [31:0] Memory[0:1023];
+  reg        _R0_en_d0;
+  reg [9:0]  _R0_addr_d0;
+  always @(posedge R0_clk) begin
+    _R0_en_d0 <= R0_en;
+    _R0_addr_d0 <= R0_addr;
+  end // always @(posedge)
+  always @(posedge W0_clk) begin
+    if (W0_en & 1'h1)
+      Memory[W0_addr] <= W0_data;
+  end // always @(posedge)
+  assign R0_data = _R0_en_d0 ? Memory[_R0_addr_d0] : 32'bx;
+endmodule
+
+module NttAccel(
+  input         clock,
+                reset,
+                io_bus_reqValid,
+  output        io_bus_reqReady,
+  input         io_bus_reqWrite,
+  input  [31:0] io_bus_reqAddr,
+                io_bus_reqWdata,
+  output        io_bus_respValid,
+  output [31:0] io_bus_respRdata
+);
+
+  wire [31:0] _mulPipe_io_outRes;
+  wire [31:0] _twMem_ext_R0_data;
+  wire [31:0] _bank1_ext_R0_data;
+  wire [31:0] _bank0_ext_R0_data;
+  reg  [30:0] regModQ;
+  reg  [31:0] regModQinv;
+  reg  [3:0]  regLogN;
+  reg  [3:0]  regStageStart;
+  reg  [3:0]  regStageEnd;
+  reg         regIoPack16;
+  reg         regIoNormEn;
+  reg  [31:0] regScaleF;
+  wire [25:0] _nLen_T = 26'h1 << regLogN;
+  reg  [2:0]  cmdOp;
+  reg  [3:0]  cmdDstSlot;
+  reg  [3:0]  cmdSrcASlot;
+  reg  [3:0]  cmdSrcBSlot;
+  reg         cmdScaleEn;
+  reg         cmdSubEn;
+  reg  [2:0]  state;
+  reg  [3:0]  curStage;
+  reg  [10:0] curStart;
+  reg  [9:0]  curJ;
+  reg  [9:0]  curGroup;
+  reg  [9:0]  vecIdx;
+  reg  [3:0]  vecSub;
+  reg  [31:0] vecLatchA;
+  reg  [31:0] vecLatchB;
+  reg  [31:0] vecLatch0;
+  reg  [31:0] vecLatch1;
+  reg  [31:0] vecZeta;
+  reg  [31:0] vecAcc0;
+  reg  [31:0] vecAcc1;
+  reg  [31:0] vecP1;
+  reg  [31:0] vecP2;
+  reg  [31:0] vecC1;
+  reg         pValid_0;
+  reg         pValid_1;
+  reg         pValid_2;
+  reg         pValid_3;
+  reg         pValid_4;
+  reg         pValid_5;
+  reg  [2:0]  pOp_0;
+  reg  [2:0]  pOp_1;
+  reg  [2:0]  pOp_2;
+  reg  [2:0]  pOp_3;
+  reg  [2:0]  pOp_4;
+  reg  [2:0]  pOp_5;
+  reg  [11:0] pIdx0_0;
+  reg  [11:0] pIdx0_1;
+  reg  [11:0] pIdx0_2;
+  reg  [11:0] pIdx0_3;
+  reg  [11:0] pIdx0_4;
+  reg  [11:0] pIdx0_5;
+  reg  [11:0] pIdx1_0;
+  reg  [11:0] pIdx1_1;
+  reg  [11:0] pIdx1_2;
+  reg  [11:0] pIdx1_3;
+  reg  [11:0] pIdx1_4;
+  reg  [11:0] pIdx1_5;
+  reg  [31:0] pAux_0;
+  reg  [31:0] pAux_1;
+  reg  [31:0] pAux_2;
+  reg  [31:0] pAux_3;
+  reg  [31:0] pAux_4;
+  reg  [31:0] pAux_5;
+  wire        isRegZone = io_bus_reqAddr[15:12] == 4'h0;
+  wire        isTwZone = io_bus_reqAddr[15:12] == 4'h1;
+  wire        isPolyZone = io_bus_reqAddr[15:14] == 2'h1;
+  wire        io_bus_reqReady_0 =
+    ~(|state) | io_bus_reqValid & ~io_bus_reqWrite & isRegZone
+    & ~(|(io_bus_reqAddr[7:2]));
+  wire        cpuFire = io_bus_reqValid & io_bus_reqReady_0;
+  wire [11:0] cpuIdxLo =
+    regIoPack16 ? {io_bus_reqAddr[12:2], 1'h0} : io_bus_reqAddr[13:2];
+  wire [32:0] _cpuWHiNorm_qS_T = {2'h0, regModQ};
+  wire [32:0] _GEN = {io_bus_reqWdata[31], io_bus_reqWdata};
+  wire [32:0] _GEN_0 = {2'h0, regModQ};
+  wire [32:0] _GEN_1 = {1'h0, regModQ, 1'h0};
+  wire [32:0] cpuW32Norm_s1 =
+    $signed(_GEN) < $signed(33'h0 - _GEN_0)
+      ? _GEN + _GEN_1
+      : $signed(_GEN) >= $signed({1'h0, regModQ, 1'h0}) ? _GEN - _GEN_1 : _GEN;
+  wire [31:0] _GEN_2 = {1'h0, regModQ};
+  wire [31:0] cpuW32Norm =
+    regIoNormEn
+      ? ($signed(cpuW32Norm_s1) < 33'sh0
+           ? cpuW32Norm_s1[31:0] + _GEN_2
+           : $signed(cpuW32Norm_s1) >= $signed(_cpuWHiNorm_qS_T)
+               ? cpuW32Norm_s1[31:0] - _GEN_2
+               : cpuW32Norm_s1[31:0])
+      : io_bus_reqWdata;
+  wire [32:0] _GEN_3 = {{17{io_bus_reqWdata[15]}}, io_bus_reqWdata[15:0]};
+  wire [32:0] cpuWLoNorm_s1 =
+    $signed(_GEN_3) < $signed(33'h0 - _GEN_0)
+      ? _GEN_3 + _GEN_1
+      : $signed(_GEN_3) >= $signed({1'h0, regModQ, 1'h0}) ? _GEN_3 - _GEN_1 : _GEN_3;
+  wire [31:0] cpuWLoNorm =
+    regIoNormEn
+      ? ($signed(cpuWLoNorm_s1) < 33'sh0
+           ? cpuWLoNorm_s1[31:0] + _GEN_2
+           : $signed(cpuWLoNorm_s1) >= $signed(_cpuWHiNorm_qS_T)
+               ? cpuWLoNorm_s1[31:0] - _GEN_2
+               : cpuWLoNorm_s1[31:0])
+      : {16'h0, io_bus_reqWdata[15:0]};
+  wire [32:0] _GEN_4 = {{17{io_bus_reqWdata[31]}}, io_bus_reqWdata[31:16]};
+  wire [32:0] cpuWHiNorm_s1 =
+    $signed(_GEN_4) < $signed(33'h0 - _GEN_0)
+      ? _GEN_4 + _GEN_1
+      : $signed(_GEN_4) >= $signed({1'h0, regModQ, 1'h0}) ? _GEN_4 - _GEN_1 : _GEN_4;
+  wire [31:0] cpuWHiNorm =
+    regIoNormEn
+      ? ($signed(cpuWHiNorm_s1) < 33'sh0
+           ? cpuWHiNorm_s1[31:0] + _GEN_2
+           : $signed(cpuWHiNorm_s1) >= $signed(_cpuWHiNorm_qS_T)
+               ? cpuWHiNorm_s1[31:0] - _GEN_2
+               : cpuWHiNorm_s1[31:0])
+      : {16'h0, io_bus_reqWdata[31:16]};
+  wire [31:0] t1U = ^pIdx0_0 ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+  wire [31:0] t1V = ^pIdx0_0 ? _bank0_ext_R0_data : _bank1_ext_R0_data;
+  wire        _GEN_5 = pOp_0 == 3'h0;
+  wire        _GEN_6 = pOp_0 == 3'h1;
+  reg  [31:0] casez_tmp;
+  always_comb begin
+    casez (pOp_0)
+      3'b000:
+        casez_tmp = t1V;
+      3'b001:
+        casez_tmp = t1V >= t1U ? t1V - t1U : t1V + _GEN_2 - t1U;
+      3'b010:
+        casez_tmp = pAux_0;
+      3'b011:
+        casez_tmp = pAux_0;
+      3'b100:
+        casez_tmp = 32'h0;
+      3'b101:
+        casez_tmp = 32'h0;
+      3'b110:
+        casez_tmp = t1U;
+      default:
+        casez_tmp = 32'h0;
+    endcase
+  end // always_comb
+  wire [31:0] _GEN_7 = pValid_0 ? casez_tmp : 32'h0;
+  wire [31:0] _GEN_8 =
+    pValid_0
+      ? (_GEN_5 | _GEN_6
+           ? _twMem_ext_R0_data
+           : pOp_0 == 3'h6
+               ? regScaleF
+               : pOp_0 == 3'h2
+                   ? (^pIdx1_0 ? _bank1_ext_R0_data : _bank0_ext_R0_data)
+                   : pOp_0 == 3'h3 ? t1U : 32'h0)
+      : 32'h0;
+  wire        _GEN_9 = pOp_5 == 3'h0;
+  wire [32:0] _GEN_10 = {1'h0, pAux_5};
+  wire [32:0] _GEN_11 = {1'h0, _mulPipe_io_outRes};
+  wire [32:0] outU_s = _GEN_10 + _GEN_11;
+  wire [31:0] _outU_T_3 = outU_s >= _GEN_0 ? outU_s[31:0] - _GEN_2 : outU_s[31:0];
+  wire [31:0] outV =
+    pAux_5 >= _mulPipe_io_outRes
+      ? pAux_5 - _mulPipe_io_outRes
+      : pAux_5 + _GEN_2 - _mulPipe_io_outRes;
+  wire        _GEN_12 = pOp_5 == 3'h1;
+  wire        _GEN_13 = pOp_5 == 3'h6;
+  wire        _GEN_14 = pOp_5 == 3'h2;
+  wire        _GEN_15 = pOp_5 == 3'h3;
+  wire [32:0] s = _GEN_10 + _GEN_11;
+  wire [31:0] _GEN_16 = s >= _GEN_0 ? s[31:0] - _GEN_2 : s[31:0];
+  wire        _GEN_17 = _GEN_9 | _GEN_12;
+  wire        _GEN_18 =
+    pValid_5
+    & (_GEN_17 | (_GEN_13 ? ~(^pIdx0_5) : _GEN_14 ? ~(^pIdx0_5) : _GEN_15 & ~(^pIdx0_5)));
+  wire        _GEN_19 = _GEN_15 & ~(^pIdx0_5);
+  wire [10:0] _GEN_20 =
+    pValid_5
+      ? (_GEN_9
+           ? (^pIdx0_5 ? pIdx1_5[11:1] : pIdx0_5[11:1])
+           : _GEN_12
+               ? (^pIdx0_5 ? pIdx1_5[11:1] : pIdx0_5[11:1])
+               : _GEN_13
+                   ? (^pIdx0_5 ? 11'h0 : pIdx0_5[11:1])
+                   : _GEN_14
+                       ? (^pIdx0_5 ? 11'h0 : pIdx0_5[11:1])
+                       : _GEN_19 ? pIdx0_5[11:1] : 11'h0)
+      : 11'h0;
+  wire [31:0] _GEN_21 =
+    pValid_5
+      ? (_GEN_9
+           ? (^pIdx0_5 ? outV : _outU_T_3)
+           : _GEN_12
+               ? (^pIdx0_5 ? _mulPipe_io_outRes : pAux_5)
+               : _GEN_13
+                   ? (^pIdx0_5 ? 32'h0 : _mulPipe_io_outRes)
+                   : _GEN_14
+                       ? (^pIdx0_5 ? 32'h0 : _mulPipe_io_outRes)
+                       : _GEN_19 ? _GEN_16 : 32'h0)
+      : 32'h0;
+  wire        _GEN_22 = _GEN_15 & ^pIdx0_5;
+  wire        _GEN_23 =
+    pValid_5 & (_GEN_17 | (_GEN_13 ? ^pIdx0_5 : _GEN_14 ? ^pIdx0_5 : _GEN_22));
+  wire [10:0] _GEN_24 =
+    pValid_5
+      ? (_GEN_9
+           ? (^pIdx0_5 ? pIdx0_5[11:1] : pIdx1_5[11:1])
+           : _GEN_12
+               ? (^pIdx0_5 ? pIdx0_5[11:1] : pIdx1_5[11:1])
+               : _GEN_13
+                   ? (^pIdx0_5 ? pIdx0_5[11:1] : 11'h0)
+                   : _GEN_14
+                       ? (^pIdx0_5 ? pIdx0_5[11:1] : 11'h0)
+                       : _GEN_22 ? pIdx0_5[11:1] : 11'h0)
+      : 11'h0;
+  wire [31:0] _GEN_25 =
+    pValid_5
+      ? (_GEN_9
+           ? (^pIdx0_5 ? _outU_T_3 : outV)
+           : _GEN_12
+               ? (^pIdx0_5 ? pAux_5 : _mulPipe_io_outRes)
+               : _GEN_13
+                   ? (^pIdx0_5 ? _mulPipe_io_outRes : 32'h0)
+                   : _GEN_14
+                       ? (^pIdx0_5 ? _mulPipe_io_outRes : 32'h0)
+                       : _GEN_22 ? _GEN_16 : 32'h0)
+      : 32'h0;
+  wire [24:0] _curLen_T = 25'h1 << regLogN - 4'h1 - curStage;
+  wire [25:0] _curNumGroups_T = 26'h1 << curStage;
+  wire        _GEN_26 = state == 3'h0;
+  wire        _GEN_27 = state == 3'h1;
+  wire [10:0] _idx1_T = curStart + {1'h0, curJ};
+  wire [26:0] _GEN_28 = {23'h0, cmdDstSlot};
+  wire [26:0] _GEN_29 = {23'h0, regLogN};
+  wire [26:0] _idx0_T_3 = _GEN_28 << _GEN_29;
+  wire [10:0] _GEN_30 = _idx0_T_3[10:0] | _idx1_T;
+  wire [11:0] idx0 = {_idx0_T_3[11], _GEN_30};
+  wire [26:0] _idx1_T_5 = _GEN_28 << _GEN_29;
+  wire [10:0] _GEN_31 = _idx1_T_5[10:0] | _idx1_T + {1'h0, _curLen_T[9:0]};
+  wire [10:0] _b1RdAddr_T_1 = {_idx1_T_5[11], _GEN_31[10:1]};
+  wire [10:0] _b1RdAddr_T = {_idx0_T_3[11], _GEN_30[10:1]};
+  wire        _GEN_32 = curJ != _curLen_T[9:0] - 10'h1;
+  wire        _GEN_33 = {1'h0, curGroup} != _curNumGroups_T[10:0] - 11'h1;
+  wire        _GEN_34 = state == 3'h2;
+  wire        _GEN_35 =
+    {pValid_5, pValid_4, pValid_3, pValid_2, pValid_1, pValid_0} == 6'h0;
+  wire        doneAllStages =
+    (|cmdOp) ? curStage == regStageStart : curStage == regStageEnd;
+  wire        _GEN_36 = cmdOp == 3'h1 & cmdScaleEn;
+  wire        _GEN_37 = state == 3'h3;
+  wire [26:0] _idx_T_1 = _GEN_28 << _GEN_29;
+  wire [9:0]  _GEN_38 = _idx_T_1[9:0] | vecIdx;
+  wire [11:0] idx = {_idx_T_1[11:10], _GEN_38};
+  wire [10:0] adr_3 = {_idx_T_1[11:10], _GEN_38[9:1]};
+  wire [10:0] _GEN_39 = {1'h0, vecIdx};
+  wire        _GEN_40 = _GEN_39 == _nLen_T[10:0] - 11'h1;
+  wire        _GEN_41 = state == 3'h4;
+  wire        _GEN_42 = state == 3'h5;
+  wire [26:0] _GEN_43 = {23'h0, cmdSrcASlot};
+  wire [26:0] _idxA_T_1 = _GEN_43 << _GEN_29;
+  wire [9:0]  _GEN_44 = _idxA_T_1[9:0] | vecIdx;
+  wire [11:0] idxA = {_idxA_T_1[11:10], _GEN_44};
+  wire [26:0] _GEN_45 = {23'h0, cmdSrcBSlot};
+  wire [26:0] _idxB_T_1 = _GEN_45 << _GEN_29;
+  wire [9:0]  _GEN_46 = _idxB_T_1[9:0] | vecIdx;
+  wire [11:0] idxB = {_idxB_T_1[11:10], _GEN_46};
+  wire [26:0] _idxD_T_1 = _GEN_28 << _GEN_29;
+  wire [9:0]  _GEN_47 = _idxD_T_1[9:0] | vecIdx;
+  wire [11:0] idxD = {_idxD_T_1[11:10], _GEN_47};
+  wire        last = _GEN_39 == _nLen_T[10:0] - 11'h1;
+  wire        _GEN_48 = vecSub == 4'h0;
+  wire [10:0] adr_4 = {_idxA_T_1[11:10], _GEN_44[9:1]};
+  wire        _GEN_49 = vecSub == 4'h1;
+  wire [10:0] adr_5 = {_idxB_T_1[11:10], _GEN_46[9:1]};
+  wire        _GEN_50 = _GEN_49 & ^idxB;
+  wire        _GEN_51 = vecSub == 4'h2;
+  wire [31:0] bVal = ^idxB ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+  wire [32:0] res_s = {1'h0, vecLatchA} + {1'h0, bVal};
+  wire [31:0] res =
+    cmdSubEn
+      ? (vecLatchA >= bVal ? vecLatchA - bVal : vecLatchA + _GEN_2 - bVal)
+      : res_s >= _GEN_0 ? res_s[31:0] - _GEN_2 : res_s[31:0];
+  wire [10:0] adr_6 = {_idxD_T_1[11:10], _GEN_47[9:1]};
+  wire        _GEN_52 = _GEN_51 & ~(^idxD);
+  wire        _GEN_53 = _GEN_48 | _GEN_49;
+  wire        _GEN_54 = ~(&cmdOp) | _GEN_53 | ~_GEN_52;
+  wire        _GEN_55 = ~(&cmdOp) | _GEN_53 | ~(_GEN_51 & ^idxD);
+  wire        _GEN_56 = cmdOp == 3'h2;
+  wire [10:0] adr_7 = {_idxA_T_1[11:10], _GEN_44[9:1]};
+  wire [10:0] adr_8 = {_idxB_T_1[11:10], _GEN_46[9:1]};
+  wire        _GEN_57 = _GEN_49 & ^idxB;
+  wire        _GEN_58 = _GEN_41 | ~_GEN_42 | (&cmdOp) | ~_GEN_56 | _GEN_48 | ~_GEN_49;
+  reg  [2:0]  casez_tmp_0;
+  wire [2:0]  _GEN_59 = _GEN_58 ? pOp_0 : 3'h2;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_0 = pOp_0;
+      3'b001:
+        casez_tmp_0 = cmdOp;
+      3'b010:
+        casez_tmp_0 = pOp_0;
+      3'b011:
+        casez_tmp_0 = 3'h6;
+      3'b100:
+        casez_tmp_0 = pOp_0;
+      3'b101:
+        casez_tmp_0 = _GEN_59;
+      3'b110:
+        casez_tmp_0 = _GEN_59;
+      default:
+        casez_tmp_0 = _GEN_59;
+    endcase
+  end // always_comb
+  reg  [11:0] casez_tmp_1;
+  wire [11:0] _GEN_60 = _GEN_58 ? pIdx0_0 : idxD;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_1 = pIdx0_0;
+      3'b001:
+        casez_tmp_1 = idx0;
+      3'b010:
+        casez_tmp_1 = pIdx0_0;
+      3'b011:
+        casez_tmp_1 = idx;
+      3'b100:
+        casez_tmp_1 = pIdx0_0;
+      3'b101:
+        casez_tmp_1 = _GEN_60;
+      3'b110:
+        casez_tmp_1 = _GEN_60;
+      default:
+        casez_tmp_1 = _GEN_60;
+    endcase
+  end // always_comb
+  wire        _GEN_61 = _GEN_34 | _GEN_37 | _GEN_41;
+  reg  [11:0] casez_tmp_2;
+  wire [11:0] _GEN_62 =
+    _GEN_61 | ~_GEN_42 | (&cmdOp) | ~_GEN_56 | _GEN_48 | ~_GEN_49 ? pIdx1_0 : idxB;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_2 = pIdx1_0;
+      3'b001:
+        casez_tmp_2 = {_idx1_T_5[11], _GEN_31};
+      3'b010:
+        casez_tmp_2 = pIdx1_0;
+      3'b011:
+        casez_tmp_2 = pIdx1_0;
+      3'b100:
+        casez_tmp_2 = pIdx1_0;
+      3'b101:
+        casez_tmp_2 = _GEN_62;
+      3'b110:
+        casez_tmp_2 = _GEN_62;
+      default:
+        casez_tmp_2 = _GEN_62;
+    endcase
+  end // always_comb
+  wire        _GEN_63 = _GEN_26 | _GEN_27 | _GEN_61;
+  wire [10:0] adr_9 = {_idxA_T_1[11:10], _GEN_44[9:1]};
+  wire [10:0] adr_10 = {_idxB_T_1[11:10], _GEN_46[9:1]};
+  wire [10:0] adr_11 = {_idxD_T_1[11:10], _GEN_47[9:1]};
+  wire        _GEN_64 = _GEN_51 & ^idxD;
+  wire        _GEN_65 = (&cmdOp) | _GEN_56 | _GEN_53;
+  wire        _GEN_66 = _GEN_65 | ~_GEN_51;
+  wire        _GEN_67 = state == 3'h6;
+  wire [9:0]  elem0 = {vecIdx[8:0], 1'h0};
+  wire [26:0] _aIdx0_T_1 = _GEN_43 << _GEN_29;
+  wire [9:0]  _GEN_68 = _aIdx0_T_1[9:0] | elem0;
+  wire [11:0] aIdx0 = {_aIdx0_T_1[11:10], _GEN_68};
+  wire [26:0] _aIdx1_T_1 = _GEN_43 << _GEN_29;
+  wire [26:0] _bIdx0_T_1 = _GEN_45 << _GEN_29;
+  wire [9:0]  _GEN_69 = _bIdx0_T_1[9:0] | elem0;
+  wire [11:0] bIdx0 = {_bIdx0_T_1[11:10], _GEN_69};
+  wire [26:0] _bIdx1_T_1 = _GEN_45 << _GEN_29;
+  wire [26:0] _dIdx0_T_1 = _GEN_28 << _GEN_29;
+  wire [9:0]  _GEN_70 = _dIdx0_T_1[9:0] | elem0;
+  wire [11:0] dIdx0 = {_dIdx0_T_1[11:10], _GEN_70};
+  wire [26:0] _dIdx1_T_1 = _GEN_28 << _GEN_29;
+  wire [8:0]  _GEN_71 = _dIdx1_T_1[9:1] | vecIdx[8:0];
+  wire        lastG = vecIdx == _nLen_T[10:1] - 10'h1;
+  wire [10:0] _b1RdAddr_T_4 = {_aIdx1_T_1[11:10], _aIdx1_T_1[9:1] | vecIdx[8:0]};
+  wire [10:0] _b1RdAddr_T_3 = {_aIdx0_T_1[11:10], _GEN_68[9:1]};
+  wire        _GEN_72 = _GEN_34 | _GEN_37 | _GEN_41 | _GEN_42 | _GEN_67;
+  reg  [9:0]  casez_tmp_3;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_3 = 10'h0;
+      3'b001:
+        casez_tmp_3 =
+          (|cmdOp)
+            ? {_curNumGroups_T[8:0], 1'h0} - 10'h1 - curGroup
+            : _curNumGroups_T[9:0] + curGroup;
+      3'b010:
+        casez_tmp_3 = 10'h0;
+      3'b011:
+        casez_tmp_3 = 10'h0;
+      3'b100:
+        casez_tmp_3 = 10'h0;
+      3'b101:
+        casez_tmp_3 = 10'h0;
+      3'b110:
+        casez_tmp_3 = 10'h0;
+      default:
+        casez_tmp_3 =
+          _GEN_72 | ~((&state) & _GEN_48)
+            ? 10'h0
+            : {1'h0, vecIdx[9:1]} + {1'h0, _nLen_T[10:2]};
+    endcase
+  end // always_comb
+  wire [10:0] _b1RdAddr_T_7 = {_bIdx1_T_1[11:10], _bIdx1_T_1[9:1] | vecIdx[8:0]};
+  wire [10:0] _b1RdAddr_T_6 = {_bIdx0_T_1[11:10], _GEN_69[9:1]};
+  wire [31:0] b1 = ^bIdx0 ? _bank0_ext_R0_data : _bank1_ext_R0_data;
+  wire        _GEN_73 = cmdOp == 3'h5;
+  wire        _GEN_74 = ~_GEN_67 & (&state) & (_GEN_53 | _GEN_51 & _GEN_73);
+  wire [10:0] _b1RdAddr_T_10 = {_dIdx1_T_1[11:10], _GEN_71};
+  wire [10:0] _b1RdAddr_T_9 = {_dIdx0_T_1[11:10], _GEN_70[9:1]};
+  wire        _GEN_75 = _GEN_51 & _GEN_73;
+  wire        _GEN_76 = _GEN_67 | ~(&state);
+  reg  [10:0] casez_tmp_4;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_4 = 11'h0;
+      3'b001:
+        casez_tmp_4 = ^idx0 ? _b1RdAddr_T_1 : _b1RdAddr_T;
+      3'b010:
+        casez_tmp_4 = 11'h0;
+      3'b011:
+        casez_tmp_4 = ^idx ? 11'h0 : adr_3;
+      3'b100:
+        casez_tmp_4 = 11'h0;
+      3'b101:
+        casez_tmp_4 =
+          (&cmdOp)
+            ? (_GEN_48 ? (^idxA ? 11'h0 : adr_4) : _GEN_49 & ~(^idxB) ? adr_5 : 11'h0)
+            : _GEN_56
+                ? (_GEN_48 ? (^idxA ? 11'h0 : adr_7) : _GEN_49 & ~(^idxB) ? adr_8 : 11'h0)
+                : _GEN_48
+                    ? (^idxA ? 11'h0 : adr_9)
+                    : _GEN_49
+                        ? (^idxB ? 11'h0 : adr_10)
+                        : _GEN_51 & ~(^idxD) ? adr_11 : 11'h0;
+      3'b110:
+        casez_tmp_4 = 11'h0;
+      default:
+        casez_tmp_4 =
+          _GEN_76
+            ? 11'h0
+            : _GEN_48
+                ? (^aIdx0 ? _b1RdAddr_T_4 : _b1RdAddr_T_3)
+                : _GEN_49
+                    ? (^bIdx0 ? _b1RdAddr_T_7 : _b1RdAddr_T_6)
+                    : _GEN_75 ? (^dIdx0 ? _b1RdAddr_T_10 : _b1RdAddr_T_9) : 11'h0;
+    endcase
+  end // always_comb
+  reg  [10:0] casez_tmp_5;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_5 = 11'h0;
+      3'b001:
+        casez_tmp_5 = ^idx0 ? _b1RdAddr_T : _b1RdAddr_T_1;
+      3'b010:
+        casez_tmp_5 = 11'h0;
+      3'b011:
+        casez_tmp_5 = ^idx ? adr_3 : 11'h0;
+      3'b100:
+        casez_tmp_5 = 11'h0;
+      3'b101:
+        casez_tmp_5 =
+          (&cmdOp)
+            ? (_GEN_48 ? (^idxA ? adr_4 : 11'h0) : _GEN_50 ? adr_5 : 11'h0)
+            : _GEN_56
+                ? (_GEN_48 ? (^idxA ? adr_7 : 11'h0) : _GEN_57 ? adr_8 : 11'h0)
+                : _GEN_48
+                    ? (^idxA ? adr_9 : 11'h0)
+                    : _GEN_49 ? (^idxB ? adr_10 : 11'h0) : _GEN_64 ? adr_11 : 11'h0;
+      3'b110:
+        casez_tmp_5 = 11'h0;
+      default:
+        casez_tmp_5 =
+          _GEN_76
+            ? 11'h0
+            : _GEN_48
+                ? (^aIdx0 ? _b1RdAddr_T_3 : _b1RdAddr_T_4)
+                : _GEN_49
+                    ? (^bIdx0 ? _b1RdAddr_T_6 : _b1RdAddr_T_7)
+                    : _GEN_75 ? (^dIdx0 ? _b1RdAddr_T_9 : _b1RdAddr_T_10) : 11'h0;
+    endcase
+  end // always_comb
+  wire        _GEN_77 = vecSub == 4'h3;
+  wire        _GEN_78 = vecSub == 4'h4;
+  wire        _GEN_79 = vecSub == 4'h5;
+  wire        _GEN_80 = vecSub == 4'h6;
+  wire        _GEN_81 = vecSub == 4'h7;
+  wire        _GEN_82 = _GEN_80 | ~_GEN_81;
+  wire        _GEN_83 = _GEN_67 | ~(&state) | _GEN_53;
+  wire        _GEN_84 = vecSub == 4'h8;
+  wire        _GEN_85 = vecSub == 4'h9;
+  wire        _GEN_86 = vecSub == 4'hA;
+  wire        _GEN_87 = vecSub == 4'hC;
+  wire [32:0] c0_s = {1'h0, vecP1} + _GEN_11;
+  wire [32:0] c0_s_1 =
+    {1'h0, c0_s >= _GEN_0 ? c0_s[31:0] - _GEN_2 : c0_s[31:0]} + {1'h0, vecAcc0};
+  wire [31:0] _c0_T_8 = c0_s_1 >= _GEN_0 ? c0_s_1[31:0] - _GEN_2 : c0_s_1[31:0];
+  wire        _GEN_88 =
+    _GEN_48 | _GEN_49 | _GEN_51 | _GEN_77 | _GEN_78 | _GEN_79 | _GEN_80 | _GEN_81
+    | _GEN_84 | _GEN_85 | _GEN_86 | vecSub == 4'hB;
+  wire        _GEN_89 = ~_GEN_67 & (&state) & ~_GEN_88 & _GEN_87;
+  wire [10:0] _b1WrAddr_T_7 = {_dIdx1_T_1[11:10], _GEN_71};
+  wire [10:0] _b1WrAddr_T_6 = {_dIdx0_T_1[11:10], _GEN_70[9:1]};
+  wire        _GEN_90 = _GEN_67 | ~(&state) | _GEN_88 | ~_GEN_87;
+  wire [10:0] _GEN_91 =
+    _GEN_63
+      ? _GEN_20
+      : _GEN_42
+          ? (_GEN_54 ? _GEN_20 : adr_6)
+          : _GEN_90 ? _GEN_20 : ^dIdx0 ? _b1WrAddr_T_7 : _b1WrAddr_T_6;
+  wire [31:0] _GEN_92 =
+    _GEN_63
+      ? _GEN_21
+      : _GEN_42
+          ? (_GEN_54 ? _GEN_21 : res)
+          : _GEN_90 ? _GEN_21 : ^dIdx0 ? vecC1 : _c0_T_8;
+  wire [10:0] _GEN_93 =
+    _GEN_63
+      ? _GEN_24
+      : _GEN_42
+          ? (_GEN_55 ? _GEN_24 : adr_6)
+          : _GEN_90 ? _GEN_24 : ^dIdx0 ? _b1WrAddr_T_6 : _b1WrAddr_T_7;
+  wire [31:0] _GEN_94 =
+    _GEN_63
+      ? _GEN_25
+      : _GEN_42
+          ? (_GEN_55 ? _GEN_25 : res)
+          : _GEN_90 ? _GEN_25 : ^dIdx0 ? _c0_T_8 : vecC1;
+  reg  [3:0]  casez_tmp_6;
+  always_comb begin
+    casez (vecSub)
+      4'b0000:
+        casez_tmp_6 = 4'h1;
+      4'b0001:
+        casez_tmp_6 = 4'h2;
+      4'b0010:
+        casez_tmp_6 = 4'h3;
+      4'b0011:
+        casez_tmp_6 = 4'h4;
+      4'b0100:
+        casez_tmp_6 = 4'h5;
+      4'b0101:
+        casez_tmp_6 = 4'h6;
+      4'b0110:
+        casez_tmp_6 = 4'h7;
+      4'b0111:
+        casez_tmp_6 = 4'h8;
+      4'b1000:
+        casez_tmp_6 = 4'h9;
+      4'b1001:
+        casez_tmp_6 = 4'hA;
+      4'b1010:
+        casez_tmp_6 = 4'hB;
+      4'b1011:
+        casez_tmp_6 = 4'hC;
+      4'b1100:
+        casez_tmp_6 = 4'h0;
+      4'b1101:
+        casez_tmp_6 = vecSub;
+      4'b1110:
+        casez_tmp_6 = vecSub;
+      default:
+        casez_tmp_6 = vecSub;
+    endcase
+  end // always_comb
+  reg  [2:0]  casez_tmp_7;
+  wire        _GEN_95 = _GEN_53 | ~(_GEN_51 & last);
+  wire [2:0]  _GEN_96 = _GEN_35 ? 3'h0 : state;
+  always_comb begin
+    casez (state)
+      3'b000:
+        casez_tmp_7 = state;
+      3'b001:
+        casez_tmp_7 = _GEN_32 | _GEN_33 ? state : 3'h2;
+      3'b010:
+        casez_tmp_7 = _GEN_35 ? (doneAllStages ? (_GEN_36 ? 3'h3 : 3'h0) : 3'h1) : state;
+      3'b011:
+        casez_tmp_7 = _GEN_40 ? 3'h4 : state;
+      3'b100:
+        casez_tmp_7 = _GEN_96;
+      3'b101:
+        casez_tmp_7 =
+          (&cmdOp)
+            ? (_GEN_95 ? state : 3'h0)
+            : (_GEN_56 ? _GEN_48 | ~(_GEN_49 & last) : _GEN_95) ? state : 3'h6;
+      3'b110:
+        casez_tmp_7 = _GEN_96;
+      default:
+        casez_tmp_7 = ~(&state) | _GEN_88 | ~(_GEN_87 & lastG) ? state : 3'h0;
+    endcase
+  end // always_comb
+  reg         respValidReg;
+  reg         respIsReg;
+  reg         respIsTw;
+  reg  [31:0] respRegData;
+  reg         respPolyPack16;
+  reg         respPolyParLo;
+  wire        _GEN_97 = ~cpuFire | isRegZone | ~(isTwZone & io_bus_reqWrite);
+  wire        _GEN_98 = regIoPack16 | ~(^cpuIdxLo);
+  wire        _GEN_99 = isRegZone | isTwZone;
+  wire        _GEN_100 = isPolyZone & io_bus_reqWrite;
+  wire        _GEN_101 = ~cpuFire | _GEN_99 | ~_GEN_100;
+  wire        _GEN_102 = regIoPack16 | ^cpuIdxLo;
+  wire        _GEN_103 = ~cpuFire | _GEN_99 | ~isPolyZone | io_bus_reqWrite;
+  wire [31:0] polyLoData = respPolyParLo ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+  wire        _GEN_104 = _GEN_32 | ~_GEN_33;
+  wire        _GEN_105 = _GEN_53 | ~_GEN_51 | last;
+  wire [32:0] vecC1_s = {1'h0, vecP2} + _GEN_11;
+  wire [32:0] vecC1_s_1 =
+    {1'h0, vecC1_s >= _GEN_0 ? vecC1_s[31:0] - _GEN_2 : vecC1_s[31:0]} + {1'h0, vecAcc1};
+  wire [32:0] pAux_1_s = {1'h0, t1U} + {1'h0, t1V};
+  wire [3:0]  _curStage_T_1 = curStage + 4'h1;
+  wire [3:0]  _curStage_T_3 = curStage - 4'h1;
+  wire        _GEN_106 = _GEN_34 & _GEN_35 & ~doneAllStages;
+  wire        _GEN_107 = _GEN_26 | _GEN_27;
+  wire        _GEN_108 = _GEN_107 | ~_GEN_106;
+  wire        _GEN_109 = _GEN_63 | ~_GEN_42 | _GEN_65 | ~_GEN_51;
+  wire        _GEN_110 = _GEN_26 | _GEN_27 | _GEN_72;
+  wire        _GEN_111 = _GEN_110 | ~(&state) | _GEN_48 | ~_GEN_49;
+  wire        _GEN_112 =
+    cpuFire & isRegZone & io_bus_reqWrite & ~(|(io_bus_reqAddr[7:2]));
+  wire        _GEN_113 = io_bus_reqWdata[2:0] == 3'h0;
+  wire        _GEN_114 = io_bus_reqWdata[2:0] == 3'h1;
+  wire        _GEN_115 = _GEN_113 | _GEN_114;
+  wire        _GEN_116 = io_bus_reqWdata[2:0] == 3'h6;
+  wire        _GEN_117 = io_bus_reqWdata[2:0] == 3'h2;
+  wire        _GEN_118 = io_bus_reqWdata[2:0] == 3'h3;
+  wire        _GEN_119 = io_bus_reqWdata[2:0] == 3'h4 | io_bus_reqWdata[2:0] == 3'h5;
+  wire        _GEN_120 = _GEN_117 | _GEN_118 | (&(io_bus_reqWdata[2:0])) | _GEN_119;
+  wire        _GEN_121 = io_bus_reqAddr[7:2] == 6'h1;
+  wire        _GEN_122 = cpuFire & isRegZone & io_bus_reqWrite;
+  wire        _GEN_123 = io_bus_reqAddr[7:2] == 6'h2;
+  wire        _GEN_124 = io_bus_reqAddr[7:2] == 6'h3;
+  always @(posedge clock) begin
+    if (reset) begin
+      regModQ <= 31'h7FE001;
+      regModQinv <= 32'hFC7FDFFF;
+      regLogN <= 4'h8;
+      regStageStart <= 4'h0;
+      regStageEnd <= 4'h7;
+      regIoPack16 <= 1'h0;
+      regIoNormEn <= 1'h1;
+      regScaleF <= 32'hA3FA;
+      cmdOp <= 3'h0;
+      cmdDstSlot <= 4'h0;
+      cmdSrcASlot <= 4'h0;
+      cmdSrcBSlot <= 4'h0;
+      cmdScaleEn <= 1'h0;
+      cmdSubEn <= 1'h0;
+      state <= 3'h0;
+      curStage <= 4'h0;
+      curStart <= 11'h0;
+      curJ <= 10'h0;
+      curGroup <= 10'h0;
+      vecIdx <= 10'h0;
+      vecSub <= 4'h0;
+      vecLatchA <= 32'h0;
+      vecLatchB <= 32'h0;
+      vecLatch0 <= 32'h0;
+      vecLatch1 <= 32'h0;
+      vecZeta <= 32'h0;
+      vecAcc0 <= 32'h0;
+      vecAcc1 <= 32'h0;
+      vecP1 <= 32'h0;
+      vecP2 <= 32'h0;
+      vecC1 <= 32'h0;
+      pValid_0 <= 1'h0;
+      pValid_1 <= 1'h0;
+      pValid_2 <= 1'h0;
+      pValid_3 <= 1'h0;
+      pValid_4 <= 1'h0;
+      pValid_5 <= 1'h0;
+      pOp_0 <= 3'h0;
+      pOp_1 <= 3'h0;
+      pOp_2 <= 3'h0;
+      pOp_3 <= 3'h0;
+      pOp_4 <= 3'h0;
+      pOp_5 <= 3'h0;
+      pIdx0_0 <= 12'h0;
+      pIdx0_1 <= 12'h0;
+      pIdx0_2 <= 12'h0;
+      pIdx0_3 <= 12'h0;
+      pIdx0_4 <= 12'h0;
+      pIdx0_5 <= 12'h0;
+      pIdx1_0 <= 12'h0;
+      pIdx1_1 <= 12'h0;
+      pIdx1_2 <= 12'h0;
+      pIdx1_3 <= 12'h0;
+      pIdx1_4 <= 12'h0;
+      pIdx1_5 <= 12'h0;
+      pAux_0 <= 32'h0;
+      pAux_1 <= 32'h0;
+      pAux_2 <= 32'h0;
+      pAux_3 <= 32'h0;
+      pAux_4 <= 32'h0;
+      pAux_5 <= 32'h0;
+      respValidReg <= 1'h0;
+      respIsReg <= 1'h0;
+      respIsTw <= 1'h0;
+      respRegData <= 32'h0;
+      respPolyPack16 <= 1'h0;
+      respPolyParLo <= 1'h0;
+    end
+    else begin
+      if (_GEN_122 & (|(io_bus_reqAddr[7:2])) & _GEN_121)
+        regModQ <= io_bus_reqWdata[30:0];
+      if (~_GEN_122 | ~(|(io_bus_reqAddr[7:2])) | _GEN_121 | ~_GEN_123) begin
+      end
+      else
+        regModQinv <= io_bus_reqWdata;
+      if (~_GEN_122 | ~(|(io_bus_reqAddr[7:2])) | _GEN_121 | _GEN_123 | ~_GEN_124) begin
+      end
+      else begin
+        regLogN <= io_bus_reqWdata[3:0];
+        regStageStart <= io_bus_reqWdata[7:4];
+        regStageEnd <= io_bus_reqWdata[11:8];
+        regIoPack16 <= io_bus_reqWdata[12];
+        regIoNormEn <= io_bus_reqWdata[13];
+      end
+      if (~_GEN_122 | ~(|(io_bus_reqAddr[7:2])) | _GEN_121 | _GEN_123 | _GEN_124
+          | io_bus_reqAddr[7:2] != 6'h4) begin
+      end
+      else
+        regScaleF <= io_bus_reqWdata;
+      if (_GEN_112) begin
+        cmdOp <= io_bus_reqWdata[2:0];
+        cmdDstSlot <= io_bus_reqWdata[7:4];
+        cmdSrcASlot <= io_bus_reqWdata[11:8];
+        cmdSrcBSlot <= io_bus_reqWdata[15:12];
+        cmdScaleEn <= io_bus_reqWdata[24];
+        cmdSubEn <= io_bus_reqWdata[25];
+        if (_GEN_115)
+          state <= 3'h1;
+        else if (_GEN_116)
+          state <= 3'h3;
+        else if (_GEN_117 | _GEN_118 | (&(io_bus_reqWdata[2:0])))
+          state <= 3'h5;
+        else if (_GEN_119)
+          state <= 3'h7;
+        else
+          state <= casez_tmp_7;
+        if (_GEN_113)
+          curStage <= regStageStart;
+        else if (_GEN_114)
+          curStage <= regStageEnd;
+        else if (_GEN_108) begin
+        end
+        else if (|cmdOp)
+          curStage <= _curStage_T_3;
+        else
+          curStage <= _curStage_T_1;
+      end
+      else begin
+        state <= casez_tmp_7;
+        if (_GEN_108) begin
+        end
+        else if (|cmdOp)
+          curStage <= _curStage_T_3;
+        else
+          curStage <= _curStage_T_1;
+      end
+      if (cpuFire & isRegZone & io_bus_reqWrite & ~(|(io_bus_reqAddr[7:2]))
+          & _GEN_115) begin
+        curStart <= 11'h0;
+        curJ <= 10'h0;
+        curGroup <= 10'h0;
+      end
+      else if (~_GEN_26) begin
+        if (_GEN_27) begin
+          if (_GEN_104) begin
+          end
+          else
+            curStart <= curStart + {_curLen_T[9:0], 1'h0};
+          if (_GEN_32)
+            curJ <= curJ + 10'h1;
+          else if (_GEN_33)
+            curJ <= 10'h0;
+          if (_GEN_104) begin
+          end
+          else
+            curGroup <= curGroup + 10'h1;
+        end
+        else if (_GEN_106) begin
+          curStart <= 11'h0;
+          curJ <= 10'h0;
+          curGroup <= 10'h0;
+        end
+      end
+      if (~_GEN_112 | _GEN_115 | ~(_GEN_116 | _GEN_120)) begin
+        if (~_GEN_107) begin
+          if (_GEN_34) begin
+            if (_GEN_35 & doneAllStages & _GEN_36)
+              vecIdx <= 10'h0;
+          end
+          else if (_GEN_37) begin
+            if (~_GEN_40)
+              vecIdx <= vecIdx + 10'h1;
+          end
+          else if (~_GEN_41) begin
+            if (_GEN_42) begin
+              if (&cmdOp) begin
+                if (_GEN_105) begin
+                end
+                else
+                  vecIdx <= vecIdx + 10'h1;
+              end
+              else if (_GEN_56) begin
+                if (_GEN_48 | ~_GEN_49 | last) begin
+                end
+                else
+                  vecIdx <= vecIdx + 10'h1;
+              end
+              else if (_GEN_105) begin
+              end
+              else
+                vecIdx <= vecIdx + 10'h1;
+            end
+            else if (_GEN_67 | ~(&state) | _GEN_88 | ~_GEN_87 | lastG) begin
+            end
+            else
+              vecIdx <= vecIdx + 10'h1;
+          end
+        end
+      end
+      else
+        vecIdx <= 10'h0;
+      if (~_GEN_112 | _GEN_113 | _GEN_114 | _GEN_116 | ~_GEN_120) begin
+        if (~_GEN_63) begin
+          if (_GEN_42) begin
+            if (_GEN_48)
+              vecSub <= 4'h1;
+            else
+              vecSub <=
+                (&cmdOp) | ~_GEN_56
+                  ? (_GEN_49 ? 4'h2 : _GEN_51 ? 4'h0 : vecSub)
+                  : _GEN_49 ? 4'h0 : vecSub;
+          end
+          else if (_GEN_76) begin
+          end
+          else
+            vecSub <= casez_tmp_6;
+        end
+      end
+      else
+        vecSub <= 4'h0;
+      if (~_GEN_63) begin
+        if (_GEN_42) begin
+          if (&cmdOp) begin
+            if (_GEN_48 | ~_GEN_49) begin
+            end
+            else
+              vecLatchA <= ^idxA ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+          end
+          else if (_GEN_56 | _GEN_48 | ~_GEN_49) begin
+          end
+          else
+            vecLatchA <= ^idxA ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+        end
+        else if (_GEN_67 | ~(&state) | _GEN_48 | ~_GEN_49) begin
+        end
+        else
+          vecLatchA <= ^aIdx0 ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+      end
+      if (_GEN_111) begin
+      end
+      else
+        vecLatchB <= ^aIdx0 ? _bank0_ext_R0_data : _bank1_ext_R0_data;
+      if (_GEN_110 | ~(&state) | _GEN_53 | ~_GEN_51) begin
+      end
+      else begin
+        vecLatch0 <= ^bIdx0 ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+        vecLatch1 <= b1;
+      end
+      if (_GEN_111) begin
+      end
+      else
+        vecZeta <=
+          vecIdx[0]
+            ? (_twMem_ext_R0_data == 32'h0 ? 32'h0 : _GEN_2 - _twMem_ext_R0_data)
+            : _twMem_ext_R0_data;
+      if (_GEN_110 | ~(&state) | _GEN_48 | _GEN_49 | _GEN_51 | ~_GEN_77) begin
+      end
+      else begin
+        vecAcc0 <= _GEN_73 ? (^dIdx0 ? _bank1_ext_R0_data : _bank0_ext_R0_data) : 32'h0;
+        vecAcc1 <= _GEN_73 ? (^dIdx0 ? _bank0_ext_R0_data : _bank1_ext_R0_data) : 32'h0;
+      end
+      if (_GEN_110 | ~(&state) | _GEN_48 | _GEN_49 | _GEN_51 | _GEN_77 | _GEN_78 | _GEN_79
+          | _GEN_80 | _GEN_81 | ~_GEN_84) begin
+      end
+      else
+        vecP1 <= _mulPipe_io_outRes;
+      if (_GEN_110 | ~(&state) | _GEN_48 | _GEN_49 | _GEN_51 | _GEN_77 | _GEN_78 | _GEN_79
+          | _GEN_80 | _GEN_81 | _GEN_84 | ~_GEN_85) begin
+      end
+      else
+        vecP2 <= _mulPipe_io_outRes;
+      if (_GEN_110 | ~(&state) | _GEN_48 | _GEN_49 | _GEN_51 | _GEN_77 | _GEN_78 | _GEN_79
+          | _GEN_80 | _GEN_81 | _GEN_84 | _GEN_85 | ~_GEN_86) begin
+      end
+      else
+        vecC1 <= vecC1_s_1 >= _GEN_0 ? vecC1_s_1[31:0] - _GEN_2 : vecC1_s_1[31:0];
+      pValid_0 <=
+        ~_GEN_26
+        & (_GEN_27 | ~_GEN_34
+           & (_GEN_37 | ~_GEN_41 & _GEN_42 & ~(&cmdOp) & _GEN_56 & ~_GEN_48 & _GEN_49));
+      pValid_1 <= ~_GEN_63 & _GEN_42 & ~_GEN_65 & _GEN_51 | pValid_0;
+      pValid_2 <= pValid_1;
+      pValid_3 <= pValid_2;
+      pValid_4 <= pValid_3;
+      pValid_5 <= pValid_4;
+      pOp_0 <= casez_tmp_0;
+      pOp_1 <= _GEN_109 ? pOp_0 : 3'h3;
+      pOp_2 <= pOp_1;
+      pOp_3 <= pOp_2;
+      pOp_4 <= pOp_3;
+      pOp_5 <= pOp_4;
+      pIdx0_0 <= casez_tmp_1;
+      pIdx0_1 <= _GEN_109 ? pIdx0_0 : idxD;
+      pIdx0_2 <= pIdx0_1;
+      pIdx0_3 <= pIdx0_2;
+      pIdx0_4 <= pIdx0_3;
+      pIdx0_5 <= pIdx0_4;
+      pIdx1_0 <= casez_tmp_2;
+      pIdx1_1 <= pIdx1_0;
+      pIdx1_2 <= pIdx1_1;
+      pIdx1_3 <= pIdx1_2;
+      pIdx1_4 <= pIdx1_3;
+      pIdx1_5 <= pIdx1_4;
+      if (_GEN_63 | ~_GEN_42 | (&cmdOp) | ~_GEN_56 | _GEN_48 | ~_GEN_49) begin
+      end
+      else
+        pAux_0 <= ^idxA ? _bank1_ext_R0_data : _bank0_ext_R0_data;
+      pAux_1 <=
+        pValid_0
+          ? (_GEN_5
+               ? t1U
+               : _GEN_6
+                   ? (pAux_1_s >= _GEN_0 ? pAux_1_s[31:0] - _GEN_2 : pAux_1_s[31:0])
+                   : pAux_0)
+          : pAux_0;
+      pAux_2 <=
+        pValid_1 & pOp_1 == 3'h3
+          ? (^pIdx0_1 ? _bank1_ext_R0_data : _bank0_ext_R0_data)
+          : pAux_1;
+      pAux_3 <= pAux_2;
+      pAux_4 <= pAux_3;
+      pAux_5 <= pAux_4;
+      respValidReg <= cpuFire;
+      if (cpuFire) begin
+        respIsReg <= isRegZone;
+        respIsTw <= ~isRegZone & isTwZone & ~io_bus_reqWrite;
+      end
+      if (~(cpuFire & isRegZone) | io_bus_reqWrite) begin
+      end
+      else
+        respRegData <=
+          io_bus_reqAddr[7:2] == 6'h4
+            ? regScaleF
+            : io_bus_reqAddr[7:2] == 6'h3
+                ? {18'h0, regIoNormEn, regIoPack16, regStageEnd, regStageStart, regLogN}
+                : io_bus_reqAddr[7:2] == 6'h2
+                    ? regModQinv
+                    : io_bus_reqAddr[7:2] == 6'h1
+                        ? {1'h0, regModQ}
+                        : (|(io_bus_reqAddr[7:2])) ? 32'h0 : {31'h272A0000, |state};
+      if (_GEN_103) begin
+      end
+      else begin
+        respPolyPack16 <= regIoPack16;
+        respPolyParLo <= ^cpuIdxLo;
+      end
+    end
+  end // always @(posedge)
+  bank_2048x32 bank0_ext (
+    .R0_addr
+      (~cpuFire | _GEN_99 | ~isPolyZone | io_bus_reqWrite | ~_GEN_98
+         ? casez_tmp_4
+         : cpuIdxLo[11:1]),
+    .R0_en
+      (cpuFire & ~_GEN_99 & isPolyZone & ~io_bus_reqWrite & _GEN_98 | ~_GEN_26
+       & (_GEN_27 | ~_GEN_34
+          & (_GEN_37
+               ? ~(^idx)
+               : ~_GEN_41
+                 & (_GEN_42
+                      ? ((&cmdOp)
+                           ? (_GEN_48 ? ~(^idxA) : _GEN_49 & ~(^idxB))
+                           : _GEN_56
+                               ? (_GEN_48 ? ~(^idxA) : _GEN_49 & ~(^idxB))
+                               : _GEN_48
+                                   ? ~(^idxA)
+                                   : _GEN_49 ? ~(^idxB) : _GEN_51 & ~(^idxD))
+                      : _GEN_74)))),
+    .R0_clk  (clock),
+    .R0_data (_bank0_ext_R0_data),
+    .W0_addr
+      (_GEN_101
+         ? _GEN_91
+         : ^cpuIdxLo ? (regIoPack16 ? io_bus_reqAddr[12:2] : _GEN_91) : cpuIdxLo[11:1]),
+    .W0_en
+      (cpuFire & ~_GEN_99 & isPolyZone & io_bus_reqWrite & _GEN_98
+       | (_GEN_63
+            ? _GEN_18
+            : _GEN_42 ? (&cmdOp) & ~_GEN_53 & _GEN_52 | _GEN_18 : _GEN_89 | _GEN_18)),
+    .W0_clk  (clock),
+    .W0_data
+      (_GEN_101
+         ? _GEN_92
+         : regIoPack16
+             ? (^cpuIdxLo ? cpuWHiNorm : cpuWLoNorm)
+             : ^cpuIdxLo ? _GEN_92 : cpuW32Norm)
+  );
+  bank_2048x32 bank1_ext (
+    .R0_addr
+      (_GEN_103
+         ? casez_tmp_5
+         : regIoPack16 ? io_bus_reqAddr[12:2] : ^cpuIdxLo ? cpuIdxLo[11:1] : casez_tmp_5),
+    .R0_en
+      (cpuFire & ~_GEN_99 & isPolyZone & ~io_bus_reqWrite & _GEN_102 | ~_GEN_26
+       & (_GEN_27 | ~_GEN_34
+          & (_GEN_37
+               ? ^idx
+               : ~_GEN_41
+                 & (_GEN_42
+                      ? ((&cmdOp)
+                           ? (_GEN_48 ? ^idxA : _GEN_50)
+                           : _GEN_56
+                               ? (_GEN_48 ? ^idxA : _GEN_57)
+                               : _GEN_48 ? ^idxA : _GEN_49 ? ^idxB : _GEN_64)
+                      : _GEN_74)))),
+    .R0_clk  (clock),
+    .R0_data (_bank1_ext_R0_data),
+    .W0_addr
+      (_GEN_101
+         ? _GEN_93
+         : ^cpuIdxLo ? cpuIdxLo[11:1] : regIoPack16 ? io_bus_reqAddr[12:2] : _GEN_93),
+    .W0_en
+      (cpuFire & ~_GEN_99 & _GEN_100 & _GEN_102
+       | (_GEN_63
+            ? _GEN_23
+            : _GEN_42
+                ? (&cmdOp) & ~_GEN_53 & _GEN_51 & ^idxD | _GEN_23
+                : _GEN_89 | _GEN_23)),
+    .W0_clk  (clock),
+    .W0_data
+      (_GEN_101
+         ? _GEN_94
+         : regIoPack16
+             ? (^cpuIdxLo ? cpuWLoNorm : cpuWHiNorm)
+             : ^cpuIdxLo ? cpuW32Norm : _GEN_94)
+  );
+  twMem_1024x32 twMem_ext (
+    .R0_addr
+      (~cpuFire | isRegZone | ~isTwZone | io_bus_reqWrite
+         ? casez_tmp_3
+         : io_bus_reqAddr[11:2]),
+    .R0_en
+      (cpuFire & ~isRegZone & isTwZone & ~io_bus_reqWrite | ~_GEN_26
+       & (_GEN_27 | ~_GEN_72 & (&state) & _GEN_48)),
+    .R0_clk  (clock),
+    .R0_data (_twMem_ext_R0_data),
+    .W0_addr (_GEN_97 ? 10'h0 : io_bus_reqAddr[11:2]),
+    .W0_en   (cpuFire & ~isRegZone & isTwZone & io_bus_reqWrite),
+    .W0_clk  (clock),
+    .W0_data (_GEN_97 ? 32'h0 : io_bus_reqWdata)
+  );
+  MontMulPipe mulPipe (
+    .clock      (clock),
+    .reset      (reset),
+    .io_inA
+      (_GEN_63
+         ? _GEN_7
+         : _GEN_42
+             ? (_GEN_66 ? _GEN_7 : vecLatchA)
+             : _GEN_83
+                 ? _GEN_7
+                 : _GEN_51
+                     ? vecLatchB
+                     : _GEN_77 | _GEN_78
+                         ? vecLatchA
+                         : _GEN_79 ? vecLatchB : _GEN_82 ? _GEN_7 : _mulPipe_io_outRes),
+    .io_inB
+      (_GEN_63
+         ? _GEN_8
+         : _GEN_42
+             ? (_GEN_66 ? _GEN_8 : ^idxB ? _bank1_ext_R0_data : _bank0_ext_R0_data)
+             : _GEN_83
+                 ? _GEN_8
+                 : _GEN_51
+                     ? b1
+                     : _GEN_77
+                         ? vecLatch0
+                         : _GEN_78
+                             ? vecLatch1
+                             : _GEN_79 ? vecLatch0 : _GEN_82 ? _GEN_8 : vecZeta),
+    .io_modQ    (regModQ),
+    .io_modQinv (regModQinv),
+    .io_outRes  (_mulPipe_io_outRes)
+  );
+  assign io_bus_reqReady = io_bus_reqReady_0;
+  assign io_bus_respValid = respValidReg;
+  assign io_bus_respRdata =
+    respIsReg
+      ? respRegData
+      : respIsTw
+          ? _twMem_ext_R0_data
+          : respPolyPack16
+              ? {respPolyParLo ? _bank0_ext_R0_data[15:0] : _bank1_ext_R0_data[15:0],
+                 polyLoData[15:0]}
+              : polyLoData;
+endmodule
+
 module MyRvSocTop(
   input         clock,
                 reset,
@@ -73655,6 +74882,9 @@ module MyRvSocTop(
   input  [31:0] io_dmem_respRdata
 );
 
+  wire        _ntt_io_bus_reqReady;
+  wire        _ntt_io_bus_respValid;
+  wire [31:0] _ntt_io_bus_respRdata;
   wire        _keccak_io_bus_reqReady;
   wire        _keccak_io_bus_respValid;
   wire [31:0] _keccak_io_bus_respRdata;
@@ -73696,28 +74926,50 @@ module MyRvSocTop(
   wire [31:0] _clint_io_bus_respRdata;
   wire        _clint_io_timerIrq;
   wire        isClintAddr = _dcache_io_mem_reqAddr[31:16] == 16'h200;
-  reg         clintRespPending;
-  wire        _clint_io_bus_reqValid_T = _dcache_io_mem_reqValid & isClintAddr;
   wire        isKeccakAddr = _dcache_io_mem_reqAddr[31:16] == 16'h1001;
-  reg         keccakRespPending;
-  wire        _keccak_io_bus_reqValid_T = _dcache_io_mem_reqValid & isKeccakAddr;
+  wire        isNttAddr = _dcache_io_mem_reqAddr[31:16] == 16'h1002;
+  reg  [1:0]  respSrc;
+  wire        backDmem_reqReady =
+    isClintAddr
+    | (isKeccakAddr
+         ? _keccak_io_bus_reqReady
+         : isNttAddr ? _ntt_io_bus_reqReady : io_dmem_reqReady);
+  reg         casez_tmp;
+  always_comb begin
+    casez (respSrc)
+      2'b00:
+        casez_tmp = io_dmem_respValid;
+      2'b01:
+        casez_tmp = _clint_io_bus_respValid;
+      2'b10:
+        casez_tmp = _keccak_io_bus_respValid;
+      default:
+        casez_tmp = _ntt_io_bus_respValid;
+    endcase
+  end // always_comb
+  reg  [31:0] casez_tmp_0;
+  always_comb begin
+    casez (respSrc)
+      2'b00:
+        casez_tmp_0 = io_dmem_respRdata;
+      2'b01:
+        casez_tmp_0 = _clint_io_bus_respRdata;
+      2'b10:
+        casez_tmp_0 = _keccak_io_bus_respRdata;
+      default:
+        casez_tmp_0 = _ntt_io_bus_respRdata;
+    endcase
+  end // always_comb
   always @(posedge clock) begin
-    if (reset) begin
-      clintRespPending <= 1'h0;
-      keccakRespPending <= 1'h0;
-    end
-    else begin
-      clintRespPending <=
-        _clint_io_bus_reqValid_T | ~_clint_io_bus_respValid & clintRespPending;
-      keccakRespPending <=
-        _keccak_io_bus_reqValid_T & _keccak_io_bus_reqReady | ~_keccak_io_bus_respValid
-        & keccakRespPending;
-    end
+    if (reset)
+      respSrc <= 2'h0;
+    else if (_dcache_io_mem_reqValid & backDmem_reqReady)
+      respSrc <= isClintAddr ? 2'h1 : isKeccakAddr ? 2'h2 : {2{isNttAddr}};
   end // always @(posedge)
   Clint clint (
     .clock            (clock),
     .reset            (reset),
-    .io_bus_reqValid  (_clint_io_bus_reqValid_T),
+    .io_bus_reqValid  (_dcache_io_mem_reqValid & isClintAddr),
     .io_bus_reqWrite  (_dcache_io_mem_reqWrite),
     .io_bus_reqAddr   (_dcache_io_mem_reqAddr),
     .io_bus_reqWdata  (_dcache_io_mem_reqWdata),
@@ -73804,26 +75056,19 @@ module MyRvSocTop(
     .io_flushReq      (_sb_io_memFlushReq),
     .io_flushDone     (_dcache_io_flushDone),
     .io_mem_reqValid  (_dcache_io_mem_reqValid),
-    .io_mem_reqReady
-      (isClintAddr | (isKeccakAddr ? _keccak_io_bus_reqReady : io_dmem_reqReady)),
+    .io_mem_reqReady  (backDmem_reqReady),
     .io_mem_reqWrite  (_dcache_io_mem_reqWrite),
     .io_mem_reqAddr   (_dcache_io_mem_reqAddr),
     .io_mem_reqWdata  (_dcache_io_mem_reqWdata),
     .io_mem_reqWmask  (_dcache_io_mem_reqWmask),
-    .io_mem_respValid
-      (clintRespPending
-         ? _clint_io_bus_respValid
-         : keccakRespPending ? _keccak_io_bus_respValid : io_dmem_respValid),
-    .io_mem_respRdata
-      (clintRespPending
-         ? _clint_io_bus_respRdata
-         : keccakRespPending ? _keccak_io_bus_respRdata : io_dmem_respRdata),
+    .io_mem_respValid (casez_tmp),
+    .io_mem_respRdata (casez_tmp_0),
     .io_missPulse     (_dcache_io_missPulse)
   );
   KeccakAccel keccak (
     .clock            (clock),
     .reset            (reset),
-    .io_bus_reqValid  (_keccak_io_bus_reqValid_T),
+    .io_bus_reqValid  (_dcache_io_mem_reqValid & isKeccakAddr),
     .io_bus_reqReady  (_keccak_io_bus_reqReady),
     .io_bus_reqWrite  (_dcache_io_mem_reqWrite),
     .io_bus_reqAddr   (_dcache_io_mem_reqAddr),
@@ -73832,7 +75077,19 @@ module MyRvSocTop(
     .io_bus_respValid (_keccak_io_bus_respValid),
     .io_bus_respRdata (_keccak_io_bus_respRdata)
   );
-  assign io_dmem_reqValid = _dcache_io_mem_reqValid & ~isClintAddr & ~isKeccakAddr;
+  NttAccel ntt (
+    .clock            (clock),
+    .reset            (reset),
+    .io_bus_reqValid  (_dcache_io_mem_reqValid & isNttAddr),
+    .io_bus_reqReady  (_ntt_io_bus_reqReady),
+    .io_bus_reqWrite  (_dcache_io_mem_reqWrite),
+    .io_bus_reqAddr   (_dcache_io_mem_reqAddr),
+    .io_bus_reqWdata  (_dcache_io_mem_reqWdata),
+    .io_bus_respValid (_ntt_io_bus_respValid),
+    .io_bus_respRdata (_ntt_io_bus_respRdata)
+  );
+  assign io_dmem_reqValid =
+    _dcache_io_mem_reqValid & ~isClintAddr & ~isKeccakAddr & ~isNttAddr;
   assign io_dmem_reqWrite = _dcache_io_mem_reqWrite;
   assign io_dmem_reqAddr = _dcache_io_mem_reqAddr;
   assign io_dmem_reqWdata = _dcache_io_mem_reqWdata;
@@ -74088,7 +75345,7 @@ module Uart(
           io_bus_reqWrite
             ? 32'h0
             : io_bus_reqAddr[4:2] == 3'h5
-                ? 32'hF4100200
+                ? 32'hFC100200
                 : io_bus_reqAddr[4:2] == 3'h4
                     ? {30'h0, failReg, passReg}
                     : io_bus_reqAddr[4:2] == 3'h1

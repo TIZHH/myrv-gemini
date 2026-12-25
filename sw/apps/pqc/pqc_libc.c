@@ -77,6 +77,8 @@ void exit(int status) {
   for (;;) {}
 }
 
+uint32_t g_ntt_hw_profile = 0u;
+
 #ifdef PQC_PROFILE
 uint64_t g_prof_keccak_cyc   = 0;
 uint32_t g_prof_keccak_calls = 0;

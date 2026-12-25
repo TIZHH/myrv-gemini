@@ -1,6 +1,10 @@
 #include "params.h"
 #include "poly.h"
 #include "polyvec.h"
+#ifdef USE_HW_NTT
+#include "ntt.h"
+#include "ntt_drv.h"
+#endif
 #include <stdint.h>
 
 /*************************************************
@@ -24,6 +28,10 @@ void PQCLEAN_MLDSA87_CLEAN_polyvec_matrix_expand(polyvecl mat[K], const uint8_t 
 }
 
 void PQCLEAN_MLDSA87_CLEAN_polyvec_matrix_pointwise_montgomery(polyveck *t, const polyvecl mat[K], const polyvecl *v) {
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_matrix_pwm(t->vec[0].coeffs, mat[0].vec[0].coeffs, v->vec[0].coeffs, K, L, PQCLEAN_MLDSA87_CLEAN_hw_zetas);
+    return;
+#endif
     unsigned int i;
 
     for (i = 0; i < K; ++i) {
@@ -102,6 +110,10 @@ void PQCLEAN_MLDSA87_CLEAN_polyvecl_invntt_tomont(polyvecl *v) {
 }
 
 void PQCLEAN_MLDSA87_CLEAN_polyvecl_pointwise_poly_montgomery(polyvecl *r, const poly *a, const polyvecl *v) {
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_poly_vec_pwm(r->vec[0].coeffs, a->coeffs, v->vec[0].coeffs, L, PQCLEAN_MLDSA87_CLEAN_hw_zetas);
+    return;
+#endif
     unsigned int i;
 
     for (i = 0; i < L; ++i) {
@@ -123,6 +135,10 @@ void PQCLEAN_MLDSA87_CLEAN_polyvecl_pointwise_poly_montgomery(polyvecl *r, const
 void PQCLEAN_MLDSA87_CLEAN_polyvecl_pointwise_acc_montgomery(poly *w,
         const polyvecl *u,
         const polyvecl *v) {
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_pwm_acc(w->coeffs, u->vec[0].coeffs, v->vec[0].coeffs, L, PQCLEAN_MLDSA87_CLEAN_hw_zetas);
+    return;
+#endif
     unsigned int i;
     poly t;
 
@@ -288,6 +304,10 @@ void PQCLEAN_MLDSA87_CLEAN_polyveck_invntt_tomont(polyveck *v) {
 }
 
 void PQCLEAN_MLDSA87_CLEAN_polyveck_pointwise_poly_montgomery(polyveck *r, const poly *a, const polyveck *v) {
+#ifdef USE_HW_NTT
+    ntt_hw_dsa_poly_vec_pwm(r->vec[0].coeffs, a->coeffs, v->vec[0].coeffs, K, PQCLEAN_MLDSA87_CLEAN_hw_zetas);
+    return;
+#endif
     unsigned int i;
 
     for (i = 0; i < K; ++i) {

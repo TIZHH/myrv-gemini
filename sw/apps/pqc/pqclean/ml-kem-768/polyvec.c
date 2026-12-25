@@ -1,6 +1,10 @@
 #include "params.h"
 #include "poly.h"
 #include "polyvec.h"
+#ifdef USE_HW_NTT
+#include "ntt.h"
+#include "ntt_drv.h"
+#endif
 #include <stdint.h>
 
 /*************************************************
@@ -143,6 +147,10 @@ void PQCLEAN_MLKEM768_CLEAN_polyvec_invntt_tomont(polyvec *r) {
 *            - const polyvec *b: pointer to second input vector of polynomials
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_polyvec_basemul_acc_montgomery(poly *r, const polyvec *a, const polyvec *b) {
+#ifdef USE_HW_NTT
+    ntt_hw_kem_basemul_acc(r->coeffs, a->vec[0].coeffs, b->vec[0].coeffs, KYBER_K, PQCLEAN_MLKEM768_CLEAN_zetas);
+    return;
+#endif
     unsigned int i;
     poly t;
 

@@ -7,4 +7,7 @@ void PQCLEAN_MLDSA87_CLEAN_ntt(int32_t a[N]);
 
 void PQCLEAN_MLDSA87_CLEAN_invntt_tomont(int32_t a[N]);
 
+#ifdef USE_HW_NTT
+extern const int32_t PQCLEAN_MLDSA87_CLEAN_hw_zetas[N];
+#endif
 #endif

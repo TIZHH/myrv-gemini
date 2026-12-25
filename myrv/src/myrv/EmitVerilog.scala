@@ -17,6 +17,7 @@ object EmitVerilog extends App {
   var enablePrefetch    = false
   var enableStoreBuffer = true
   var enableKeccakAccel = true
+  var enableNttAccel    = true
   var initHexFile    = ""
   var tohostAddr     = BigInt("80001000", 16)
   var uartDiv        = 434 // 50 MHz / 115200 baud
@@ -116,6 +117,15 @@ object EmitVerilog extends App {
             sys.exit(1)
         }
         i += 2
+      case "--ntt" if i + 1 < args.length =>
+        args(i + 1) match {
+          case "on"  => enableNttAccel = true
+          case "off" => enableNttAccel = false
+          case other =>
+            System.err.println(s"Unknown --ntt mode: $other (expected on|off)")
+            sys.exit(1)
+        }
+        i += 2
       case other =>
         System.err.println(s"Unknown argument: $other")
         sys.exit(1)
@@ -130,7 +140,8 @@ object EmitVerilog extends App {
     phtEntries = phtEntries,
     cache = cacheCfg.copy(enablePrefetch = enablePrefetch),
     enableStoreBuffer = enableStoreBuffer,
-    enableKeccakAccel = enableKeccakAccel
+    enableKeccakAccel = enableKeccakAccel,
+    enableNttAccel = enableNttAccel
   )
 
   val firtoolOpts = Array(

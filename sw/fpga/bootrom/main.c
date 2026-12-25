@@ -184,7 +184,8 @@ int main(void) {
   uint32_t ram_kb   = info & 0xFFFFu;
   uint32_t cache_kb = (info >> 16) & 0xFFu;
   uint32_t is_ooo   = (info >> 24) & 1u;
-  uint32_t width    = (info >> 25) & 7u;
+  uint32_t width    = (info >> 25) & 3u;
+  uint32_t has_ntt  = (info >> 27) & 1u;
   uint32_t has_sb   = (info >> 28) & 1u;
   uint32_t has_pf   = (info >> 29) & 1u;
   uint32_t has_kcck = (info >> 31) & 1u;
@@ -207,6 +208,8 @@ int main(void) {
   uart_put_dec(has_pf);
   uart_puts(" | KECCAK=");
   uart_put_dec(has_kcck);
+  uart_puts(" | NTT=");
+  uart_put_dec(has_ntt);
   uart_puts("\r\n");
 
   int fail = 0;
