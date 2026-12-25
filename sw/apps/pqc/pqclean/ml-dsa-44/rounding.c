@@ -1,3 +1,4 @@
+#if !(defined(__riscv) && defined(USE_HW_KECCAK))
 #include "params.h"
 #include "rounding.h"
 #include <stdint.h>
@@ -96,3 +97,5 @@ int32_t PQCLEAN_MLDSA44_CLEAN_use_hint(int32_t a, unsigned int hint) {
     }
     return a1 - 1;
 }
+
+#endif

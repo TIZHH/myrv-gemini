@@ -1,3 +1,4 @@
+#if !(defined(__riscv) && defined(USE_HW_KECCAK))
 #include "params.h"
 #include "reduce.h"
 #include <stdint.h>
@@ -39,3 +40,5 @@ int16_t PQCLEAN_MLKEM768_CLEAN_barrett_reduce(int16_t a) {
     t *= KYBER_Q;
     return a - t;
 }
+
+#endif

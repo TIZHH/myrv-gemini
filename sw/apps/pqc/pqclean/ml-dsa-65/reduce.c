@@ -1,3 +1,4 @@
+#if !(defined(__riscv) && defined(USE_HW_KECCAK))
 #include "params.h"
 #include "reduce.h"
 #include <stdint.h>
@@ -67,3 +68,5 @@ int32_t PQCLEAN_MLDSA65_CLEAN_freeze(int32_t a) {
     a = PQCLEAN_MLDSA65_CLEAN_caddq(a);
     return a;
 }
+
+#endif
