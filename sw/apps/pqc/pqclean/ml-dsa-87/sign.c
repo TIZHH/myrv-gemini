@@ -1,4 +1,8 @@
 #include "fips202.h"
+#include "ntt.h"
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+#include "dsa_fast_rv32.h"
+#endif
 #include "packing.h"
 #include "params.h"
 #include "poly.h"
@@ -21,6 +25,12 @@
 * Returns 0 (success)
 **************************************************/
 int PQCLEAN_MLDSA87_CLEAN_crypto_sign_keypair(uint8_t *pk, uint8_t *sk) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    dsa_fast_keypair(pk, sk, K, L, ETA, POLYETA_PACKEDBYTES,
+                     PQCLEAN_MLDSA87_CLEAN_CRYPTO_PUBLICKEYBYTES,
+                     PQCLEAN_MLDSA87_CLEAN_hw_zetas, randombytes);
+    return 0;
+#endif
     uint8_t seedbuf[2 * SEEDBYTES + CRHBYTES];
     uint8_t tr[TRBYTES];
     const uint8_t *rho, *rhoprime, *key;
@@ -88,6 +98,14 @@ int PQCLEAN_MLDSA87_CLEAN_crypto_sign_signature_ctx(uint8_t *sig,
         const uint8_t *ctx,
         size_t ctxlen,
         const uint8_t *sk) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    return dsa_fast_sign(sig, siglen, m, mlen, ctx, ctxlen, sk,
+                         K, L, ETA, POLYETA_PACKEDBYTES, TAU, BETA,
+                         GAMMA1, GAMMA2, 1, OMEGA, CTILDEBYTES,
+                         POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES,
+                         PQCLEAN_MLDSA87_CLEAN_CRYPTO_BYTES,
+                         PQCLEAN_MLDSA87_CLEAN_hw_zetas, randombytes);
+#endif
     unsigned int n;
     uint8_t seedbuf[2 * SEEDBYTES + TRBYTES + RNDBYTES + 2 * CRHBYTES];
     uint8_t *rho, *tr, *key, *mu, *rhoprime, *rnd;
@@ -252,6 +270,14 @@ int PQCLEAN_MLDSA87_CLEAN_crypto_sign_verify_ctx(const uint8_t *sig,
         const uint8_t *ctx,
         size_t ctxlen,
         const uint8_t *pk) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    return dsa_fast_verify(sig, siglen, m, mlen, ctx, ctxlen, pk,
+                           K, L, TAU, BETA, GAMMA1, 1, OMEGA, CTILDEBYTES,
+                           POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES,
+                           PQCLEAN_MLDSA87_CLEAN_CRYPTO_PUBLICKEYBYTES,
+                           PQCLEAN_MLDSA87_CLEAN_CRYPTO_BYTES,
+                           PQCLEAN_MLDSA87_CLEAN_hw_zetas);
+#endif
     unsigned int i;
     uint8_t buf[K * POLYW1_PACKEDBYTES];
     uint8_t rho[SEEDBYTES];

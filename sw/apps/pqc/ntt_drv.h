@@ -196,6 +196,42 @@ static inline void ntt_hw_launch_ntt(uint32_t slot) {
 static inline void ntt_hw_launch_pwm2(uint32_t dst, uint32_t srcA, uint32_t srcB, uint32_t is_acc) {
   *NTT_CTRL_REG = NTT_CMD_WORD(is_acc ? NTT_OP_PMAC2 : NTT_OP_PWM2, dst, srcA, srcB, 0u);
 }
+static inline void ntt_hw_launch_pwm1(uint32_t dst, uint32_t srcA, uint32_t srcB, uint32_t is_acc) {
+  *NTT_CTRL_REG = NTT_CMD_WORD(is_acc ? NTT_OP_PMAC1 : NTT_OP_PWM1, dst, srcA, srcB, 0u);
+}
+/* Direct Keccak Sampler BRAM -> NTT Poly SRAM (32-bit ML-DSA mode, zero RAM traffic!) */
+static inline void ntt_hw_dsa_load_from_keccak(uint32_t slot, volatile uint32_t *keccak_samp_out) {
+  volatile uint32_t *dst = NTT_POLY_RAM + (slot << 8);
+  for (uint32_t i = 0u; i < 256u; i += 4u) {
+    uint32_t w0 = keccak_samp_out[i + 0u];
+    uint32_t w1 = keccak_samp_out[i + 1u];
+    uint32_t w2 = keccak_samp_out[i + 2u];
+    uint32_t w3 = keccak_samp_out[i + 3u];
+    dst[i + 0u] = w0;
+    dst[i + 1u] = w1;
+    dst[i + 2u] = w2;
+    dst[i + 3u] = w3;
+  }
+}
+/* Tee copy: reads Keccak Sampler once -> writes BOTH RAM array AND NTT Poly SRAM! */
+static inline void ntt_hw_dsa_load_from_keccak_tee(uint32_t slot, int32_t *ram_dst,
+                                                   volatile uint32_t *keccak_samp_out) {
+  volatile uint32_t *dst = NTT_POLY_RAM + (slot << 8);
+  for (uint32_t i = 0u; i < 256u; i += 4u) {
+    uint32_t w0 = keccak_samp_out[i + 0u];
+    uint32_t w1 = keccak_samp_out[i + 1u];
+    uint32_t w2 = keccak_samp_out[i + 2u];
+    uint32_t w3 = keccak_samp_out[i + 3u];
+    ram_dst[i + 0u] = (int32_t)w0;
+    ram_dst[i + 1u] = (int32_t)w1;
+    ram_dst[i + 2u] = (int32_t)w2;
+    ram_dst[i + 3u] = (int32_t)w3;
+    dst[i + 0u] = w0;
+    dst[i + 1u] = w1;
+    dst[i + 2u] = w2;
+    dst[i + 3u] = w3;
+  }
+}
 static inline void ntt_hw_launch_scale(uint32_t slot, uint32_t scale_f) {
   *NTT_SCALE_F_REG = scale_f;
   *NTT_CTRL_REG    = NTT_CMD_WORD(NTT_OP_SCALE, slot, slot, 0u, 0u);

@@ -164,6 +164,59 @@ static inline void keccak_hw_oneshot(uint8_t *out, uint32_t outlen,
   }
 }
 
+/* Streaming multi-part SHAKE256 direct MMIO absorb (zero malloc, zero 200B RAM buffer!) */
+static inline void keccak_hw_stream_absorb(const uint8_t *in, uint32_t len,
+                                           uint32_t *pos_io, uint32_t rate) {
+  uint32_t pos = *pos_io;
+  volatile uint32_t *xorw = KECCAK_XOR_REG;
+  while (len > 0u) {
+    if ((pos & 3u) == 0u && len >= 4u) {
+      uint32_t space = rate - pos;
+      uint32_t chunk = (len < space) ? len : space;
+      uint32_t nw = chunk >> 2;
+      uint32_t wbase = pos >> 2;
+      if ((((uintptr_t)in) & 3u) == 0u) {
+        const uint32_t *src = (const uint32_t *)(const void *)in;
+        for (uint32_t i = 0u; i < nw; ++i) {
+          xorw[wbase + i] = src[i];
+        }
+      } else {
+        for (uint32_t i = 0u; i < nw; ++i) {
+          uint32_t p = i << 2;
+          xorw[wbase + i] = (uint32_t)in[p] | ((uint32_t)in[p + 1u] << 8) |
+                            ((uint32_t)in[p + 2u] << 16) | ((uint32_t)in[p + 3u] << 24);
+        }
+      }
+      uint32_t done = nw << 2;
+      in  += done;
+      len -= done;
+      pos += done;
+    } else {
+      xorw[pos >> 2] = (uint32_t)(*in++) << ((pos & 3u) << 3);
+      --len;
+      ++pos;
+    }
+    if (pos == rate) {
+      keccak_hw_start();
+      pos = 0u;
+    }
+  }
+  *pos_io = pos;
+}
+
+static inline void keccak_hw_stream_finalize_squeeze(uint8_t *out, uint32_t outlen,
+                                                     uint32_t pos, uint32_t rate, uint8_t domain) {
+  KECCAK_XOR_REG[pos >> 2] = (uint32_t)domain << ((pos & 3u) << 3);
+  KECCAK_XOR_REG[(rate >> 2) - 1u] = 0x80000000u;
+  while (outlen > 0u) {
+    uint32_t chunk = (outlen < rate) ? outlen : rate;
+    keccak_hw_start();
+    keccak_hw_read_state_bytes(out, chunk);
+    out += chunk;
+    outlen -= chunk;
+  }
+}
+
 /* Load arbitrary-alignment little-endian bytes (multiple of 4) into KECCAK_STATE_REG */
 static inline void keccak_hw_load_words(const uint8_t *src, uint32_t nwords) {
   volatile uint32_t *hw = KECCAK_STATE_REG;
@@ -254,11 +307,10 @@ static inline void keccak_hw_sample_kem_cbd(int16_t coeffs[256], const uint8_t s
 }
 
 /* =========================================================================
- * ML-DSA (Dilithium) Hardware Samplers
+ * ML-DSA (Dilithium) Hardware Samplers (sync + async start for overlap!)
  * ========================================================================= */
 
-static inline void keccak_hw_sample_dsa_uniform(int32_t coeffs[256], const uint8_t seed[32],
-                                                uint16_t nonce) {
+static inline void keccak_hw_start_dsa_uniform(const uint8_t seed[32], uint16_t nonce) {
   keccak_hw_clear();
   keccak_hw_load_words(seed, 8u);
   KECCAK_STATE_REG[8]  = (uint32_t)nonce | (0x1Fu << 16);
@@ -266,22 +318,18 @@ static inline void keccak_hw_sample_dsa_uniform(int32_t coeffs[256], const uint8
   *KECCAK_SAMP_BOUND_REG = 8380417u;
   *KECCAK_SAMP_MASK_REG  = 0x7FFFFFu;
   *KECCAK_SAMP_CTRL_REG  = KECCAK_SAMP_CMD(KECCAK_SAMP_UNIFORM, 0u, 0u, 24u, 256u);
-  keccak_hw_read_samp32(coeffs);
 }
 
-static inline void keccak_hw_sample_dsa_eta(int32_t coeffs[256], const uint8_t seed[64],
-                                            uint16_t nonce, uint32_t eta) {
+static inline void keccak_hw_start_dsa_eta(const uint8_t seed[64], uint16_t nonce, uint32_t eta) {
   keccak_hw_clear();
   keccak_hw_load_words(seed, 16u);
   KECCAK_STATE_REG[16] = (uint32_t)nonce | (0x1Fu << 16);
   KECCAK_STATE_REG[33] = 0x80000000u; /* SHAKE256 rate=136B pad bit */
   uint32_t mode = (eta == 4u) ? KECCAK_SAMP_ETA4 : KECCAK_SAMP_ETA2;
   *KECCAK_SAMP_CTRL_REG = KECCAK_SAMP_CMD(mode, 1u, 0u, 0u, 256u);
-  keccak_hw_read_samp32(coeffs);
 }
 
-static inline void keccak_hw_sample_dsa_gamma1(int32_t coeffs[256], const uint8_t seed[64],
-                                               uint16_t nonce, uint32_t gamma1) {
+static inline void keccak_hw_start_dsa_gamma1(const uint8_t seed[64], uint16_t nonce, uint32_t gamma1) {
   keccak_hw_clear();
   keccak_hw_load_words(seed, 16u);
   KECCAK_STATE_REG[16] = (uint32_t)nonce | (0x1Fu << 16);
@@ -291,6 +339,23 @@ static inline void keccak_hw_sample_dsa_gamma1(int32_t coeffs[256], const uint8_
   *KECCAK_SAMP_BOUND_REG = gamma1;
   *KECCAK_SAMP_MASK_REG  = mask;
   *KECCAK_SAMP_CTRL_REG  = KECCAK_SAMP_CMD(KECCAK_SAMP_GAMMA1, 1u, 0u, bits, 256u);
+}
+
+static inline void keccak_hw_sample_dsa_uniform(int32_t coeffs[256], const uint8_t seed[32],
+                                                uint16_t nonce) {
+  keccak_hw_start_dsa_uniform(seed, nonce);
+  keccak_hw_read_samp32(coeffs);
+}
+
+static inline void keccak_hw_sample_dsa_eta(int32_t coeffs[256], const uint8_t seed[64],
+                                            uint16_t nonce, uint32_t eta) {
+  keccak_hw_start_dsa_eta(seed, nonce, eta);
+  keccak_hw_read_samp32(coeffs);
+}
+
+static inline void keccak_hw_sample_dsa_gamma1(int32_t coeffs[256], const uint8_t seed[64],
+                                               uint16_t nonce, uint32_t gamma1) {
+  keccak_hw_start_dsa_gamma1(seed, nonce, gamma1);
   keccak_hw_read_samp32(coeffs);
 }
 
