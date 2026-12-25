@@ -3,6 +3,9 @@
 #ifdef USE_HW_SAMPLER
 #include "keccak_drv.h"
 #endif
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+#include "kem_fast_rv32.h"
+#endif
 #include "params.h"
 #include "poly.h"
 #include "polyvec.h"
@@ -211,6 +214,10 @@ void PQCLEAN_MLKEM768_CLEAN_gen_matrix(polyvec *a, const uint8_t seed[KYBER_SYMB
 void PQCLEAN_MLKEM768_CLEAN_indcpa_keypair_derand(uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
         uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES],
         const uint8_t coins[KYBER_SYMBYTES]) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    kem_fast_indcpa_keypair(pk, sk, coins, KYBER_K, KYBER_ETA1, PQCLEAN_MLKEM768_CLEAN_zetas);
+    return;
+#endif
     unsigned int i;
     uint8_t buf[2 * KYBER_SYMBYTES];
     const uint8_t *publicseed = buf;
@@ -268,6 +275,10 @@ void PQCLEAN_MLKEM768_CLEAN_indcpa_enc(uint8_t c[KYBER_INDCPA_BYTES],
                                        const uint8_t m[KYBER_INDCPA_MSGBYTES],
                                        const uint8_t pk[KYBER_INDCPA_PUBLICKEYBYTES],
                                        const uint8_t coins[KYBER_SYMBYTES]) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    kem_fast_indcpa_enc(c, m, pk, coins, KYBER_K, KYBER_ETA1, KYBER_ETA2, 0, PQCLEAN_MLKEM768_CLEAN_zetas);
+    return;
+#endif
     unsigned int i;
     uint8_t seed[KYBER_SYMBYTES];
     uint8_t nonce = 0;
@@ -323,6 +334,10 @@ void PQCLEAN_MLKEM768_CLEAN_indcpa_enc(uint8_t c[KYBER_INDCPA_BYTES],
 void PQCLEAN_MLKEM768_CLEAN_indcpa_dec(uint8_t m[KYBER_INDCPA_MSGBYTES],
                                        const uint8_t c[KYBER_INDCPA_BYTES],
                                        const uint8_t sk[KYBER_INDCPA_SECRETKEYBYTES]) {
+#if defined(__riscv) && defined(USE_HW_SAMPLER) && defined(USE_HW_NTT)
+    kem_fast_indcpa_dec(m, c, sk, KYBER_K, 0, PQCLEAN_MLKEM768_CLEAN_zetas);
+    return;
+#endif
     polyvec b, skpv;
     poly v, mp;
 

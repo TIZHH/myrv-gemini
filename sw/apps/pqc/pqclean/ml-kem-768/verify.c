@@ -1,5 +1,8 @@
 #include "compat.h"
 #include "verify.h"
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+#include "kem_fast_rv32.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,6 +18,9 @@
 * Returns 0 if the byte arrays are equal, 1 otherwise
 **************************************************/
 int PQCLEAN_MLKEM768_CLEAN_verify(const uint8_t *a, const uint8_t *b, size_t len) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    return kem_fast_verify(a, b, len);
+#else
     size_t i;
     uint8_t r = 0;
 
@@ -23,6 +29,7 @@ int PQCLEAN_MLKEM768_CLEAN_verify(const uint8_t *a, const uint8_t *b, size_t len
     }
 
     return (-(uint64_t)r) >> 63;
+#endif
 }
 
 /*************************************************
@@ -39,6 +46,10 @@ int PQCLEAN_MLKEM768_CLEAN_verify(const uint8_t *a, const uint8_t *b, size_t len
 *              uint8_t b:        Condition bit; has to be in {0,1}
 **************************************************/
 void PQCLEAN_MLKEM768_CLEAN_cmov(uint8_t *r, const uint8_t *x, size_t len, uint8_t b) {
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+    kem_fast_cmov(r, x, len, b);
+    return;
+#endif
     size_t i;
 
     PQCLEAN_PREVENT_BRANCH_HACK(b);

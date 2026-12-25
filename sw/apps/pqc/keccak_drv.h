@@ -219,10 +219,10 @@ static inline void keccak_hw_read_samp32(int32_t coeffs[256]) {
 
 /* =========================================================================
  * ML-KEM (Kyber) Hardware Samplers (Zero RAM buf[], Zero malloc, Zero branch misp!)
+ * Supports both synchronous read and async launch (for CPU + Keccak + NTT overlap!)
  * ========================================================================= */
 
-static inline void keccak_hw_sample_kem_uniform(int16_t coeffs[256], const uint8_t seed[32],
-                                                uint8_t x, uint8_t y) {
+static inline void keccak_hw_start_kem_uniform(const uint8_t seed[32], uint8_t x, uint8_t y) {
   keccak_hw_clear();
   keccak_hw_load_words(seed, 8u);
   KECCAK_STATE_REG[8]  = (uint32_t)x | ((uint32_t)y << 8) | (0x1Fu << 16);
@@ -230,17 +230,26 @@ static inline void keccak_hw_sample_kem_uniform(int16_t coeffs[256], const uint8
   *KECCAK_SAMP_BOUND_REG = 3329u;
   *KECCAK_SAMP_MASK_REG  = 0xFFFu;
   *KECCAK_SAMP_CTRL_REG  = KECCAK_SAMP_CMD(KECCAK_SAMP_UNIFORM, 0u, 1u, 12u, 256u);
-  keccak_hw_read_samp16(coeffs);
 }
 
-static inline void keccak_hw_sample_kem_cbd(int16_t coeffs[256], const uint8_t seed[32],
-                                            uint8_t nonce, uint32_t eta) {
+static inline void keccak_hw_start_kem_cbd(const uint8_t seed[32], uint8_t nonce, uint32_t eta) {
   keccak_hw_clear();
   keccak_hw_load_words(seed, 8u);
   KECCAK_STATE_REG[8]  = (uint32_t)nonce | (0x1Fu << 8);
   KECCAK_STATE_REG[33] = 0x80000000u; /* SHAKE256 rate=136B pad bit */
   uint32_t mode = (eta == 3u) ? KECCAK_SAMP_CBD3 : KECCAK_SAMP_CBD2;
   *KECCAK_SAMP_CTRL_REG = KECCAK_SAMP_CMD(mode, 1u, 1u, 0u, 256u);
+}
+
+static inline void keccak_hw_sample_kem_uniform(int16_t coeffs[256], const uint8_t seed[32],
+                                                uint8_t x, uint8_t y) {
+  keccak_hw_start_kem_uniform(seed, x, y);
+  keccak_hw_read_samp16(coeffs);
+}
+
+static inline void keccak_hw_sample_kem_cbd(int16_t coeffs[256], const uint8_t seed[32],
+                                            uint8_t nonce, uint32_t eta) {
+  keccak_hw_start_kem_cbd(seed, nonce, eta);
   keccak_hw_read_samp16(coeffs);
 }
 

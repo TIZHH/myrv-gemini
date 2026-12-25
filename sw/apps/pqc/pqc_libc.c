@@ -7,6 +7,17 @@
 void *memcpy(void *dst, const void *src, size_t n) {
   uint8_t       *d = (uint8_t *)dst;
   const uint8_t *s = (const uint8_t *)src;
+#if defined(__riscv) && defined(USE_HW_KECCAK)
+  if (((((uintptr_t)d) | ((uintptr_t)s)) & 3u) == 0u) {
+    uint32_t       *dw = (uint32_t *)(void *)d;
+    const uint32_t *sw = (const uint32_t *)(const void *)s;
+    size_t nw = n >> 2;
+    while (nw--) *dw++ = *sw++;
+    d = (uint8_t *)dw;
+    s = (const uint8_t *)sw;
+    n &= 3u;
+  }
+#endif
   while (n--) *d++ = *s++;
   return dst;
 }
